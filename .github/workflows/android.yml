@@ -22,12 +22,6 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose Blackhole.apk
           "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 Blackhole.apk
           sha256sum Blackhole.apk > SHA256SUMS
-      - uses: actions/upload-artifact@v6
-        with:
-          name: Blackhole-debug
-          path: |
-            Blackhole.apk
-            SHA256SUMS
       - name: Enable KVM
         run: sudo chmod 666 /dev/kvm
       - name: Exercise a batch on Android 16
@@ -41,3 +35,9 @@ jobs:
       - name: Show test failures
         if: failure()
         run: find app/build/outputs/androidTest-results -name "*.xml" -exec cat {} + || true
+      - uses: actions/upload-artifact@v6
+        with:
+          name: Blackhole-debug
+          path: |
+            Blackhole.apk
+            SHA256SUMS
