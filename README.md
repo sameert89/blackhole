@@ -8,7 +8,23 @@ Open [Android APK builds](https://github.com/sameert89/blackhole/actions/workflo
 
 ## Compress a batch
 
-Choose videos with the system picker, select a preset, adjust the settings and tap Compress. Tap **Add** to extend a queue before starting. The batch uses one configuration, calculates the budget separately for each clip and runs sequentially. Allow notifications to monitor progress outside the app. Completed videos can be played or shared from the queue. Clear queue removes entries from the screen and leaves files intact.
+1. Open **Compress** and select videos. Tap a thumbnail for playback. The screen shows approximate output sizes for individual videos and the selection.
+2. Choose **Presets** for fixed settings or **Custom** to edit a copy of a preset. Custom controls include the size ceiling, quality, bitrate and codec. Estimates for CRF depend heavily on content.
+3. Leave **Replace originals** off to save new MP4s to **Movies/Blackhole**. Turning it on requires confirmation each time. Read the replacement section below.
+4. Start compression. Open **Queue** for progress and the estimated finish time. Switch to **Compress** to add more videos with different settings. Each queued item keeps its own settings. You can remove a waiting video without stopping the rest.
+5. Tap an output thumbnail to play it or use **Share**. Clearing history only removes entries from the app.
+
+### Parallel encoding and battery
+
+In **Settings**, choose one to three simultaneous videos. One is the default. Extra jobs can be slower on a phone with limited encoder capacity. Battery Saver restricts new starts to a single slot while ongoing jobs finish. For longer batches, follow the link in Settings to the Android app info screen, then choose the unrestricted battery option if available.
+
+Queue estimates use observed processing speeds and the number of available slots. They can change after a retry, when switching codecs, or if the phone gets hot. CPU is the app process time divided by elapsed time across all available cores. Memory is proportional set size in MiB.
+
+### Replace originals
+
+Only opt in for videos you are willing to lose. Replacement requires a writable, seekable MP4 with a known size. Blackhole saves a separate copy for unsupported inputs. It checks a temporary backup in **Movies/Blackhole/Backups** before writing and verifies the replacement with SHA-256 before removing the backup. An interrupted write can leave a backup there. If that happens, recover it before deleting the backup. Allow enough free space for the original backup and encoded file for every concurrent job. Keep separate backups of important videos.
+
+### Presets
 
 | Preset | Video | Short edge | Audio | Per-file ceiling |
 | --- | --- | --- | --- | --- |
@@ -30,6 +46,6 @@ Hardware-first encoding uses Android MediaCodec with a bitrate derived from reso
 
 ## Development
 
-Use JDK 17, Gradle 8.13 and Android SDK 36. Run `gradle :app:testDebugUnitTest :app:assembleDebug`. Run `gradle :app:connectedDebugAndroidTest` with an Android 16 emulator to test a two-file encode through MediaStore. The workflow also checks the APK signature and 16 KB ZIP alignment.
+Use JDK 17, Gradle 8.13 and Android SDK 36. Run `gradle :app:testDebugUnitTest :app:assembleDebug`. Run `gradle :app:connectedDebugAndroidTest` with an Android 16 emulator to test a concurrent batch, a late addition and replacement through MediaStore. The workflow also checks the APK signature and 16 KB ZIP alignment.
 
 The native dependency is [FFmpegKit Min GPL](https://github.com/ffmpegkit-maintained/ffmpeg) 8.1.7 with x264 and x265. Review its GPLv3 license and corresponding source requirements before redistributing builds.

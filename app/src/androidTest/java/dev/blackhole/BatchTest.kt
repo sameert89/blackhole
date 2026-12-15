@@ -23,7 +23,7 @@ class BatchTest {
             "testsrc2=size=320x240:rate=24", "-f", "lavfi", "-i", "sine=frequency=440",
             "-t", "4", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", sample.path))
         assertTrue(session.output, ReturnCode.isSuccess(session.returnCode))
-        val inputs = (1..2).map { index ->
+        val inputs = (1..3).map { index ->
             val uri = checkNotNull(resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
                 ContentValues().apply {
                     put(MediaStore.Video.Media.IS_PENDING, 1)
@@ -42,25 +42,43 @@ class BatchTest {
             Queue.clips.value = emptyList()
             Queue.parallel.value = 2
             Queue.settings.value = presets.getValue("Discord").copy(limit = "0.20", checksum = true)
-            Queue.enqueue(inputs, Queue.settings.value, false)
+            Queue.enqueue(inputs.take(2), Queue.settings.value, false)
             ActivityScenario.launch(MainActivity::class.java).use { activity ->
                 activity.onActivity {
                     Queue.busy.value = true
                     it.startForegroundService(Intent(it, EncodeService::class.java))
                 }
+                runBlocking {
+                    withTimeout(30000) {
+                        Queue.clips.first { jobs -> jobs.any { it.phase == Phase.RUNNING } }
+                    }
+                }
+                activity.onActivity {
+                    val custom = Settings(preset = "Custom", software = true, bitrate = "230", audio = 64, checksum = true)
+                    Queue.enqueue(inputs.takeLast(1), custom, true)
+                    it.startForegroundService(Intent(it, EncodeService::class.java))
+                }
                 runBlocking { withTimeout(120000) { Queue.busy.first { !it } } }
-                assertEquals(2, Queue.clips.value.size)
+                assertEquals(3, Queue.clips.value.size)
+                assertEquals(listOf("Discord", "Discord", "Custom"), Queue.clips.value.map { it.config.preset })
                 Queue.clips.value.forEach {
                     assertTrue(it.status, it.status.contains("CRC32"))
                     val result = ctx.inspect(checkNotNull(it.output))
                     val src = checkNotNull(result.source) { result.toString() + " " + it.status }
-                    assertTrue(src.bytes in 1L..200000L)
+                    if (it.overwrite) {
+                        assertEquals(it.status, it.uri, it.output)
+                        assertEquals(it.resultBytes, src.bytes)
+                        assertNotEquals(it.source!!.bytes, src.bytes)
+                    } else {
+                        assertNotEquals(it.uri, it.output)
+                        assertTrue(src.bytes in 1L..200000L)
+                    }
                     assertTrue(src.seconds in 3.8..4.3 && src.audio)
                     assertEquals(320, src.width)
                 }
             }
         } finally {
-            Queue.clips.value.mapNotNull { it.output }.plus(inputs.map { it.uri })
+            Queue.clips.value.mapNotNull { it.output }.plus(inputs.map { it.uri }).distinct()
                 .forEach { uri ->
                     try {
                         resolver.delete(uri, null, null)

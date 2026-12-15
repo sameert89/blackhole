@@ -14,6 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -102,7 +103,13 @@ fun Dashboard(clips: List<Clip>) {
         }
         HorizontalDivider()
         Usage(state)
-        if (state.saver || state.restricted) Battery(state)
+        var dismissed by rememberSaveable { mutableStateOf(false) }
+        if (state.saver || state.restricted || (!state.exempt && pending.isNotEmpty() && !dismissed)) {
+            Battery(state)
+            if (!state.saver && !state.restricted) TextButton(onClick = { dismissed = true }) {
+                Text("Dismiss")
+            }
+        }
     }
 }
 

@@ -63,6 +63,7 @@ private fun Home() {
     var overwrite by rememberSaveable { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
     var cancel by remember { mutableStateOf(false) }
+    var expanded by rememberSaveable { mutableStateOf(false) }
     var preview by remember { mutableStateOf<Uri?>(null) }
     val pick = rememberLauncherForActivityResult(OpenMultipleDocuments()) { files ->
         val app = ctx.applicationContext
@@ -105,6 +106,7 @@ private fun Home() {
         if (launch(draft, config, overwrite)) {
             Queue.draft.value = emptyList()
             overwrite = false
+            expanded = false
         }
         confirm = false
     }
@@ -116,10 +118,12 @@ private fun Home() {
     Scaffold(bottomBar = {
         Column(Modifier.imePadding().background(ink)) {
             if (tab == 0 && draft.isNotEmpty()) {
+                if (overwrite) Text("Blackhole will replace writable MP4 files.", Modifier.padding(horizontal = 20.dp), color = warning)
                 Button(onClick = { if (overwrite) confirm = true else submit() },
                     enabled = !stopping && planned.isSuccess,
                     modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp).fillMaxWidth().heightIn(min = 54.dp)) {
-                    Text(if (busy) "Add to queue (${draft.size})" else "Start compression (${draft.size})", fontSize = 16.sp)
+                    val action = if (busy) "Add to queue" else "Start compression"
+                    Text("$action (${draft.size}) · ${config.preset}", fontSize = 16.sp)
                 }
             }
             NavigationBar(containerColor = panel) {
@@ -154,7 +158,16 @@ private fun Home() {
                             }
                         }
                     } else {
-                        items(draft, key = { it.uri.toString() }) { clip ->
+                        if (draft.size > 2) item {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Title("${draft.size} selected")
+                                Spacer(Modifier.weight(1f))
+                                TextButton(onClick = { expanded = !expanded }) {
+                                    Text(if (expanded) "Show fewer" else "Show all")
+                                }
+                            }
+                        }
+                        items(if (expanded || draft.any { it.source == null }) draft else draft.take(2), key = { it.uri.toString() }) { clip ->
                             VideoCard(clip, config, { preview = it }, {
                                 Queue.draft.update { list -> list.filterNot { it.uri == clip.uri } }
                             })
