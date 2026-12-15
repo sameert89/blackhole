@@ -51,7 +51,7 @@ class BatchTest {
                 Queue.clips.value.forEach {
                     assertTrue(it.status, it.status.contains("CRC32"))
                     val result = ctx.inspect(checkNotNull(it.output))
-                    val src = checkNotNull(result.source)
+                    val src = checkNotNull(result.source) { result.toString() + " " + it.status }
                     assertTrue(src.bytes in 1L..200000L)
                     assertTrue(src.seconds in 3.8..4.3 && src.audio)
                     assertEquals(320, src.width)

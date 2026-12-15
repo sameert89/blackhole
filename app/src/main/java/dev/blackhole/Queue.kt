@@ -48,7 +48,7 @@ fun Context.inspect(uri: Uri): Clip {
         } finally {
             reader.release()
         }
-    } catch (_: Exception) { Clip(uri, name, status = "Can't read this video. Try a local copy.") }
+    } catch (e: Exception) { Clip(uri, name, status = "Cannot read video. ${e.message.orEmpty().take(130)}") }
 }
 
 fun bytes(n: Long) = if (n <= 0) "Unknown size" else "%.2f MB".format(n / 1e6)

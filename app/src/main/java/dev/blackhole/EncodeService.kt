@@ -3,6 +3,7 @@ package dev.blackhole
 import android.app.*
 import android.content.*
 import android.content.pm.ServiceInfo
+import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.*
 import android.provider.MediaStore
@@ -78,6 +79,29 @@ class EncodeService : Service() {
 
     private fun checkActive() = check(!cancelled) { "Cancelled" }
 
+    private fun verify(file: File, src: Source, plan: Plan): String? {
+        val reader = MediaMetadataRetriever()
+        return try {
+            reader.setDataSource(file.absolutePath)
+            fun meta(key: Int) = reader.extractMetadata(key)
+            val width = meta(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
+            val height = meta(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
+            val duration = meta(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            when {
+                width != plan.width || height != plan.height -> "Unexpected video dimensions $width × $height"
+                duration <= 0 || kotlin.math.abs(duration - src.seconds * 1000) > maxOf(250.0, src.seconds * 5) ->
+                    "Incomplete video ($duration ms)"
+                plan.audio != 0 && meta(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) != "yes" ->
+                    "Missing audio"
+                else -> null
+            }
+        } catch (e: Exception) {
+            "Unreadable MP4: ${e.message}"
+        } finally {
+            reader.release()
+        }
+    }
+
     private fun encode(clip: Clip, config: Settings, label: String) {
         val src = requireNotNull(clip.source)
         val plan = config.plan(src)
@@ -116,6 +140,12 @@ class EncodeService : Service() {
                     error(session.failStackTrace?.take(150)
                         ?: session.output?.takeLast(160)?.ifBlank { null } ?: "Cannot encode this format")
                 }
+                val problem = verify(temp, src, plan)
+                if (problem != null) {
+                    if (cpu) error(problem)
+                    cpu = true
+                    continue
+                }
                 val cap = plan.target
                 if (cap == null || temp.length() <= cap) break
                 check(++retries <= 3) { "Could not meet the size limit. Raise it or shorten the clip." }
@@ -146,7 +176,8 @@ class EncodeService : Service() {
             put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/Blackhole")
             put(MediaStore.Video.Media.IS_PENDING, 1)
         }
-        val uri = checkNotNull(contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values))
+        val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val uri = checkNotNull(contentResolver.insert(collection, values))
         try {
             checkNotNull(contentResolver.openOutputStream(uri)).use { out ->
                 file.inputStream().use { stream ->
@@ -164,9 +195,12 @@ class EncodeService : Service() {
             values.clear()
             values.put(MediaStore.Video.Media.IS_PENDING, 0)
             check(contentResolver.update(uri, values, null, null) == 1)
+            checkNotNull(contentResolver.openFileDescriptor(uri, "r")).use {
+                check(it.statSize == file.length()) { "Saved copy is incomplete" }
+            }
             return uri
         } catch (e: Exception) {
-            contentResolver.delete(uri, null, null)
+            runCatching { contentResolver.delete(uri, null, null) }
             throw e
         }
     }
