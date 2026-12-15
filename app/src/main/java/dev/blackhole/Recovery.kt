@@ -25,7 +25,9 @@ object Recovery {
         if (restored) return
         restored = true
         val prefs = context.getSharedPreferences("config", Context.MODE_PRIVATE)
-        Queue.parallel.value = prefs.getInt("jobs", Queue.parallel.value).coerceIn(1, 3)
+        Queue.parallel.value = prefs.getInt("jobs", Queue.parallel.value).coerceIn(1, deviceCapacity.maximum)
+        Queue.auto.value = prefs.getBoolean("auto", !prefs.contains("jobs"))
+        Queue.targetCpu.value = prefs.getInt("targetCpu", 80).coerceIn(40, 95)
         val raw = context.getSharedPreferences("jobs", Context.MODE_PRIVATE).getString("unfinished", "[]")
         val items = runCatching { gson.fromJson(raw, Array<Pending>::class.java) }.getOrNull() ?: return
         Queue.clips.update { current ->

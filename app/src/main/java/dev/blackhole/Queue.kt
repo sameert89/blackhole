@@ -17,7 +17,10 @@ data class Clip(val uri: Uri, val name: String, val source: Source? = null,
 
 object Queue {
     val draft = MutableStateFlow<List<Clip>>(emptyList())
-    val parallel = MutableStateFlow(1)
+    val parallel = MutableStateFlow(deviceCapacity.maximum)
+    val auto = MutableStateFlow(true)
+    val targetCpu = MutableStateFlow(80)
+    val allocation = MutableStateFlow(Allocation(1, "Idle"))
     val stopping = MutableStateFlow(false)
     val clips = MutableStateFlow<List<Clip>>(emptyList())
     val busy = MutableStateFlow(false)

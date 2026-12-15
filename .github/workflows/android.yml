@@ -34,6 +34,8 @@ jobs:
           api-level: 36
           target: google_apis
           arch: x86_64
+          cores: 4
+          ram-size: 3072M
           disable-animations: true
           script: |
             gradle :app:connectedDebugAndroidTest || (adb logcat -d -s BlackholeTest:I BlackholeCodec:W AndroidRuntime:E && exit 1)

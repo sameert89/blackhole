@@ -18,6 +18,7 @@ class EncodeService : Service() {
     private val manager by lazy { getSystemService(NotificationManager::class.java) }
     @Volatile private var cancelled = false
     private var workers = 0
+    private lateinit var scheduler: DeviceScheduler
     private var lock: PowerManager.WakeLock? = null
     @Volatile private var running = false
 
@@ -51,6 +52,7 @@ class EncodeService : Service() {
             return START_NOT_STICKY
         }
         if (!running) {
+            scheduler = DeviceScheduler(this)
             running = true
             cancelled = false
             Queue.busy.value = true
@@ -75,9 +77,11 @@ class EncodeService : Service() {
 
     // All claims and releases run on the main thread, including late additions.
     private fun pump() {
-        val saver = getSystemService(PowerManager::class.java).isPowerSaveMode
-        val slots = if (saver) 1 else Queue.parallel.value.coerceIn(1, 3)
-        while (!cancelled && workers < slots) {
+        val allocation = scheduler.next(workers)
+        Queue.allocation.value = allocation
+        // Stage large manual starts to allow Android to report memory changes.
+        val launchLimit = minOf(allocation.slots, maxOf(4, workers + 1))
+        while (!cancelled && workers < launchLimit) {
             val next = Queue.clips.value.firstOrNull { it.phase == Phase.WAITING } ?: break
             val clip = next.copy(phase = Phase.RUNNING, status = "Preparing", started = SystemClock.elapsedRealtime())
             Queue.replace(clip)
@@ -109,6 +113,7 @@ class EncodeService : Service() {
         if (workers == 0) {
             running = false
             lock?.let { if (it.isHeld) it.release() }
+            Queue.allocation.value = Allocation(1, "Idle")
             Queue.busy.value = false
             Queue.stopping.value = false
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -345,6 +350,7 @@ class EncodeService : Service() {
             FFmpegKit.cancel()
             running = false
             lock?.let { if (it.isHeld) it.release() }
+            Queue.allocation.value = Allocation(1, "Idle")
             Queue.busy.value = false
             Queue.stopping.value = false
         }

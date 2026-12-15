@@ -22,7 +22,9 @@ Estimates are approximate, especially for CRF. Blackhole checks the final byte c
 
 ### Parallel encoding and battery
 
-In **Settings**, choose one to three simultaneous videos. One is the default. Extra jobs can be slower on a phone with limited encoder capacity. Battery Saver restricts new starts to a single slot while ongoing jobs finish. For longer batches, follow the link in Settings to the Android app info screen, then choose the unrestricted battery option if available.
+In **Settings → Parallel encoding**, automatic mode targets 80% of the CPU capacity available to Blackhole. Adjust the target from 40% to 95%. With jobs waiting, Blackhole starts up to three, then adds a job after two consecutive samples more than four percentage points below target. When usage rises more than four points above target, the scheduler lowers the limit and lets active jobs finish. A single job can exceed the target. The foreground service samples CPU time even when the screen is off.
+
+Turn off **Adjust jobs automatically** for a manual limit. **Max** uses the largest of the available CPU core count and the hardware AVC and HEVC encoder instance counts reported by Android. This is a selectable upper bound. Actual throughput depends on the codecs, video dimensions and device resources. Blackhole stages large batches and estimates memory needs from the largest input. Battery Saver, severe thermal throttling or low memory reduce new starts to one slot. Watch combined speed on the Queue tab to see whether more simultaneous videos improve throughput. Dedicated media hardware can be saturated with low CPU usage.
 
 Queue estimates use observed processing speeds and the number of available slots. They can change after a retry, when switching codecs, or if the phone gets hot. CPU is the app process time divided by elapsed time across all available cores. Memory is proportional set size in MiB.
 

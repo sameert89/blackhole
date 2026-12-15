@@ -47,9 +47,9 @@ private fun readings(): Reading {
             delay(1500)
             val now = SystemClock.elapsedRealtime()
             val current = android.os.Process.getElapsedCpuTime()
-            val use = 100.0 * (current - cpu) / max(1L, now - last) / Runtime.getRuntime().availableProcessors()
+            val use = cpuPercent(current - cpu, now - last, deviceCapacity.cores)
             val memory = withContext(Dispatchers.IO) { (Debug.getPss() / 1024).toInt() }
-            value = read().copy(cpu = use.roundToInt().coerceIn(0, 100), memory = memory)
+            value = read().copy(cpu = use, memory = memory)
             last = now
             cpu = current
         }
@@ -77,10 +77,10 @@ fun Remaining(clip: Clip) {
 @Composable
 fun Dashboard(clips: List<Clip>) {
     val state = readings()
-    val parallel by Queue.parallel.collectAsState()
+    val allocation by Queue.allocation.collectAsState()
     val active = clips.filter { it.phase == Phase.RUNNING }
     val waiting = clips.filter { it.phase == Phase.WAITING }
-    val slots = if (state.saver) 1 else parallel
+    val slots = allocation.slots
     val now by produceState(SystemClock.elapsedRealtime()) {
         while (true) { delay(1000); value = SystemClock.elapsedRealtime() }
     }
@@ -91,6 +91,11 @@ fun Dashboard(clips: List<Clip>) {
     Panel {
         Title("${active.size} running  ·  ${waiting.size} waiting")
         if (pending.isNotEmpty()) {
+            Hint("${allocation.reason} · Current limit: $slots")
+            val combined = active.mapNotNull { it.speed(now) }
+            if (combined.isNotEmpty()) {
+                Text("Combined speed · ${"%.1f".format(combined.sum())}× realtime", color = accent)
+            }
             Hint("Estimated output · ${bytes(size)}")
             if (speed.isFinite() && speed > 0) {
                 val seconds = finishSeconds(active.map {
@@ -160,15 +165,49 @@ fun Preferences() {
         }
         Panel {
             Title("Parallel encoding")
-            Hint("Choose how many videos can run at once. Extra jobs use more memory and may slow down a hot phone.")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                (1..3).forEach { n ->
-                    FilterChip(selected = parallel == n, onClick = {
-                        Queue.parallel.value = n
-                        ctx.getSharedPreferences("config", Context.MODE_PRIVATE).edit().putInt("jobs", n).apply()
-                    }, label = { Text(if (n == 1) "1 video" else "$n videos") })
+            val auto by Queue.auto.collectAsState()
+            val target by Queue.targetCpu.collectAsState()
+            val allocation by Queue.allocation.collectAsState()
+            val busy by Queue.busy.collectAsState()
+            val preferences = ctx.getSharedPreferences("config", Context.MODE_PRIVATE)
+            val device = deviceCapacity
+            toggle("Adjust jobs automatically", auto) { enabled ->
+                Queue.auto.value = enabled
+                preferences.edit().putBoolean("auto", enabled).apply()
+            }
+            if (auto) {
+                Text("CPU target · $target%")
+                Slider(value = target.toFloat(), onValueChange = {
+                    val n = it.roundToInt()
+                    Queue.targetCpu.value = n
+                    preferences.edit().putInt("targetCpu", n).apply()
+                }, valueRange = 40f..95f, steps = 10)
+                Hint("Blackhole adds jobs while CPU usage is low. Hardware encoders may reach capacity before the CPU reaches this target.")
+            } else {
+                Hint("Blackhole starts jobs up to the selected limit as long as videos are waiting.")
+            }
+            Text("Maximum parallel videos · $parallel")
+            fun setLimit(n: Int) {
+                val count = n.coerceIn(1, device.maximum)
+                Queue.parallel.value = count
+                preferences.edit().putInt("jobs", count).apply()
+            }
+            if (device.maximum > 1) {
+                Slider(value = parallel.toFloat(), onValueChange = { setLimit(it.roundToInt()) },
+                    valueRange = 1f..device.maximum.toFloat(),
+                    steps = if (device.maximum <= 32) device.maximum - 2 else 0)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { setLimit(parallel - 1) }, enabled = parallel > 1) { Text("−1") }
+                    OutlinedButton(onClick = { setLimit(parallel + 1) }, enabled = parallel < device.maximum) { Text("+1") }
+                    TextButton(onClick = { setLimit(device.maximum) }) { Text("Max") }
                 }
             }
+            fun reported(n: Int) = if (n == 0) "unknown" else n.toString()
+            Hint("Android reports ${device.cores} CPU cores. Hardware encoder limits are theoretical.")
+            Hint("H.264 · ${reported(device.avc)}     H.265 · ${reported(device.hevc)}")
+            Hint("Battery Saver, high heat or low memory can limit new starts. Active jobs finish normally.")
+            if (busy) Text("Current limit · ${allocation.slots}   ${allocation.reason}", color = accent)
+            HorizontalDivider()
             Usage(state)
             Hint("CPU shows Blackhole’s share across all cores. Memory includes its share of shared pages.")
         }
