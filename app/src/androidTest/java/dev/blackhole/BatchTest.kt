@@ -63,7 +63,12 @@ class BatchTest {
                 assertEquals(listOf("Discord", "Discord", "Custom"), Queue.clips.value.map { it.config.preset })
                 Queue.clips.value.forEach {
                     assertTrue(it.status, it.status.contains("CRC32"))
-                    val result = ctx.inspect(checkNotNull(it.output))
+                    val output = checkNotNull(it.output)
+                    val data = checkNotNull(resolver.openInputStream(output)).use { stream -> stream.readBytes() }
+                    assertEquals(it.resultBytes, data.size.toLong())
+                    val crc = java.util.zip.CRC32().apply { update(data) }
+                    assertTrue(it.status, it.status.contains("CRC32 %08X".format(crc.value)))
+                    val result = ctx.inspect(output)
                     val src = checkNotNull(result.source) { result.toString() + " " + it.status }
                     if (it.overwrite) {
                         assertEquals(it.status, it.uri, it.output)

@@ -49,6 +49,12 @@ fun Context.inspect(uri: Uri): Clip {
                 size = it.getLong(1)
             }
         }
+        // MediaStore may still report the old size after an in-place write.
+        // Streaming providers may not support stat, so retain their reported size.
+        val actual = runCatching {
+            contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize }
+        }.getOrNull()
+        if (actual != null && actual >= 0) size = actual
         val reader = MediaMetadataRetriever()
         try {
             reader.setDataSource(this, uri)
