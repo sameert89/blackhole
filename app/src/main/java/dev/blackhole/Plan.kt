@@ -1,0 +1,115 @@
+package dev.blackhole
+
+import kotlin.math.*
+
+data class Source(val width: Int, val height: Int, val seconds: Double,
+                  val fps: Int, val audio: Boolean, val bytes: Long)
+
+data class Settings(
+    val preset: String = "Balanced",
+    val hevc: Boolean = false,
+    val shortEdge: Int = 1080,
+    val fps: Int = 0,
+    val quality: String = "Medium",
+    val limit: String = "",
+    val software: Boolean = false,
+    val crf: Int = 23,
+    val speed: String = "veryfast",
+    val audio: Int = 128,
+    val mono: Boolean = false,
+    val gop: Int = 0,
+    val tune: String = "auto",
+    val bitrate: String = "",
+    val checksum: Boolean = false,
+    val fastStart: Boolean = true,
+    val deinterlace: Boolean = false
+) {
+    fun cap(): Long? = if (limit.isBlank()) null else {
+        val mb = limit.toDoubleOrNull()
+        require(mb != null && mb in 0.1..100000.0) { "Enter a limit from 0.1 to 100000 MB" }
+        (mb * 1_000_000).toLong()
+    }
+}
+
+val presets = linkedMapOf(
+    "Balanced" to Settings(),
+    "YouTube" to Settings("YouTube", shortEdge = 2160, quality = "High", crf = 18, audio = 192),
+    "Archival" to Settings("Archival", hevc = true, shortEdge = 0, quality = "High",
+        software = true, crf = 16, speed = "medium", audio = 256),
+    "WhatsApp" to Settings("WhatsApp", shortEdge = 720, fps = 30, limit = "16", audio = 96),
+    "Discord" to Settings("Discord", shortEdge = 720, fps = 30, limit = "10", audio = 96)
+)
+
+data class Plan(val width: Int, val height: Int, val rate: Int, val audio: Int,
+                val target: Long?, val fixed: Boolean)
+
+fun Settings.plan(src: Source): Plan {
+    require(src.seconds > 0 && min(src.width, src.height) >= 2) { "Missing video duration or dimensions" }
+    val cap = cap()
+    val rate = if (fps == 0) src.fps else min(fps, src.fps)
+    val budget = cap?.let { floor((it - 16384) * 0.94 * 8 / src.seconds / 1000).toInt() }
+    val sound = when {
+        !src.audio || audio == 0 -> 0
+        budget == null -> audio
+        else -> min(audio, max(32, budget / 5))
+    }
+    val ceiling = when {
+        budget == null -> Int.MAX_VALUE
+        budget - sound < 220 -> 240
+        budget - sound < 500 -> 360
+        budget - sound < 1000 -> 480
+        budget - sound < 2200 -> 720
+        else -> Int.MAX_VALUE
+    }
+    val edge = min(ceiling, if (shortEdge == 0) Int.MAX_VALUE else shortEdge)
+    val ratio = min(1.0, edge.toDouble() / min(src.width, src.height))
+    fun even(n: Int) = max(2, (n * ratio / 2).roundToInt() * 2)
+    val w = even(src.width)
+    val h = even(src.height)
+    val density = when (quality) { "Low" -> .044; "High" -> .13; else -> .078 }
+    val suggested = (w.toDouble() * h * rate * density * (if (hevc) .7 else 1.0) / 1000)
+        .roundToInt().coerceIn(100, 150000)
+    val kbps = when {
+        budget != null -> {
+            require(budget - sound >= 80) { "Limit too small for this duration. Raise it or mute audio." }
+            min(budget - sound, suggested)
+        }
+        bitrate.isNotBlank() -> bitrate.toIntOrNull()?.takeIf { it in 80..150000 }
+            ?: error("Enter a video bitrate from 80 to 150000 kb/s")
+        else -> suggested
+    }
+    return Plan(w, h, kbps, sound, cap, cap != null || bitrate.isNotBlank())
+}
+
+fun Settings.arguments(input: String, output: String, src: Source, p: Plan,
+                       cpu: Boolean, kbps: Int): Array<String> = buildList {
+    addAll(listOf("-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+        "-protocol_whitelist", "file,saf,fd,pipe", "-i", input, "-map", "0:V:0",
+        "-map_metadata", "-1", "-map_chapters", "-1"))
+    val filters = buildList {
+        if (deinterlace) add("yadif")
+        if (fps > 0 && fps < src.fps) add("fps=$fps")
+        if (src.width != p.width || src.height != p.height)
+            add("scale=${p.width}:${p.height}:flags=fast_bilinear")
+        add(if (cpu) "format=yuv420p" else "format=nv12")
+    }
+    addAll(listOf("-vf", filters.joinToString(","), "-c:v", when {
+        !cpu -> if (hevc) "hevc_mediacodec" else "h264_mediacodec"
+        hevc -> "libx265"
+        else -> "libx264"
+    }))
+    if (cpu) {
+        addAll(listOf("-preset", speed, "-threads", "4"))
+        if (tune != "auto") addAll(listOf("-tune", tune))
+        if (hevc) addAll(listOf("-x265-params", "pools=4:log-level=error"))
+    }
+    if (cpu && !p.fixed) addAll(listOf("-crf", crf.toString()))
+    else addAll(listOf("-b:v", "${kbps}k"))
+    if (gop > 0) addAll(listOf("-g", gop.toString()))
+    if (hevc) addAll(listOf("-tag:v", "hvc1"))
+    if (p.audio == 0) add("-an")
+    else addAll(listOf("-map", "0:a:0?", "-c:a", "aac", "-b:a", "${p.audio}k",
+        "-ac", if (mono || p.audio < 64) "1" else "2"))
+    if (fastStart) addAll(listOf("-movflags", "+faststart"))
+    add(output)
+}.toTypedArray()
