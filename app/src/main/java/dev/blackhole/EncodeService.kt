@@ -16,7 +16,8 @@ class EncodeService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val manager by lazy { getSystemService(NotificationManager::class.java) }
     @Volatile private var cancelled = false
-    @Volatile private var generation = 0
+    private var workers = 0
+    private var lock: PowerManager.WakeLock? = null
     private var running = false
 
     override fun onBind(intent: Intent?) = null
@@ -30,7 +31,7 @@ class EncodeService : Service() {
             .setSmallIcon(R.drawable.orbit).setContentTitle("Blackhole • $percent%")
             .setContentText(label).setOnlyAlertOnce(true).setOngoing(true)
             .setProgress(100, percent, false).setContentIntent(open)
-            .addAction(Notification.Action.Builder(null, "Cancel batch", cancel).build()).build()
+            .addAction(Notification.Action.Builder(null, "Cancel queue", cancel).build()).build()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -39,42 +40,60 @@ class EncodeService : Service() {
             if (!running) stopSelf()
             return START_NOT_STICKY
         }
-        if (running) return START_NOT_STICKY
-        running = true
-        cancelled = false
-        val config = Queue.settings.value
-        val jobs = Queue.clips.value.filter { it.source != null && it.output == null }
-        manager.createNotificationChannel(NotificationChannel("encoding", "Compression",
-            NotificationManager.IMPORTANCE_LOW))
-        val type = if (Build.VERSION.SDK_INT >= 35) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING
-            else ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-        startForeground(1, notification("Preparing videos", 0), type)
-        scope.launch {
-            val lock = getSystemService(PowerManager::class.java)
+        if (!running) {
+            running = true
+            cancelled = false
+            Queue.busy.value = true
+            manager.createNotificationChannel(NotificationChannel("encoding", "Compression",
+                NotificationManager.IMPORTANCE_LOW))
+            val type = if (Build.VERSION.SDK_INT >= 35) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING
+                else ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            startForeground(1, notification("Preparing videos", 0), type)
+            lock = getSystemService(PowerManager::class.java)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Blackhole:encode")
-            try {
-                lock.acquire(6 * 3600_000L)
-                jobs.forEachIndexed { i, clip ->
-                    if (cancelled) return@launch
-                    val label = "${i + 1}/${jobs.size}  •  ${clip.name}"
-                    try {
-                        encode(clip, config, label)
-                    } catch (e: Exception) {
-                        Queue.replace(clip.copy(progress = 0, status = if (cancelled) "Cancelled"
-                            else e.message?.take(180) ?: "Encoding failed"))
-                    }
-                }
-            } finally {
-                if (lock.isHeld) lock.release()
-                withContext(NonCancellable + Dispatchers.Main) {
-                    running = false
-                    Queue.busy.value = false
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
+                .apply { acquire(6 * 3600_000L) }
+            scope.launch(Dispatchers.Main) {
+                while (running) {
+                    delay(1500)
+                    if (running) pump()
                 }
             }
         }
+        pump()
         return START_NOT_STICKY
+    }
+
+    // All claims and releases run on the main thread, including late additions.
+    private fun pump() {
+        val saver = getSystemService(PowerManager::class.java).isPowerSaveMode
+        val slots = if (saver) 1 else Queue.parallel.value.coerceIn(1, 3)
+        while (!cancelled && workers < slots) {
+            val next = Queue.clips.value.firstOrNull { it.phase == Phase.WAITING } ?: break
+            val clip = next.copy(phase = Phase.RUNNING, status = "Preparing", started = SystemClock.elapsedRealtime())
+            Queue.replace(clip)
+            workers++
+            scope.launch {
+                try {
+                    encode(clip, clip.config, clip.name)
+                } catch (e: Exception) {
+                    Queue.replace(clip.copy(phase = Phase.FAILED, progress = 0,
+                        status = if (cancelled) "Cancelled" else e.message?.take(220) ?: "Encoding failed."))
+                } finally {
+                    withContext(NonCancellable + Dispatchers.Main) {
+                        workers--
+                        if (running) pump()
+                    }
+                }
+            }
+        }
+        if (workers == 0) {
+            running = false
+            lock?.let { if (it.isHeld) it.release() }
+            Queue.busy.value = false
+            Queue.stopping.value = false
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
     }
 
     private fun checkActive() = check(!cancelled) { "Cancelled" }
@@ -105,7 +124,7 @@ class EncodeService : Service() {
     private fun encode(clip: Clip, config: Settings, label: String) {
         val src = requireNotNull(clip.source)
         val plan = config.plan(src)
-        val temp = File(cacheDir, "encode.mp4")
+        val temp = File.createTempFile("encode-", ".mp4", cacheDir)
         var cpu = config.software
         var rate = plan.rate
         var retries = 0
@@ -117,20 +136,28 @@ class EncodeService : Service() {
                 val stage = if (retries == 0) engine else "Size retry $retries • $engine"
                 Queue.replace(clip.copy(status = stage, progress = 0))
                 manager.notify(1, notification(label, 0))
-                val id = ++generation
-                var previous = 0
-                FFmpegKitConfig.enableStatisticsCallback { stats ->
-                    val percent = (stats.time / (10.0 * src.seconds)).toInt().coerceIn(0, 99)
-                    if (generation == id && percent > previous && !cancelled) {
-                        previous = percent
-                        Queue.replace(clip.copy(status = "$stage • $percent%", progress = percent))
-                        manager.notify(1, notification(label, percent))
-                    }
-                }
                 val input = FFmpegKitConfig.getSafParameterForRead(this, clip.uri)
-                val session = FFmpegKit.executeWithArguments(
-                    config.arguments(input, temp.path, src, plan, cpu, rate))
-                generation++
+                val arguments = config.arguments(input, temp.path, src, plan, cpu, rate)
+                val start = SystemClock.elapsedRealtime()
+                val gate = Any()
+                var open = true
+                var previous = 0
+                val session = FFmpegSession.create(arguments, null, null, StatisticsCallback { stats ->
+                    val percent = (stats.time / (10.0 * src.seconds)).toInt().coerceIn(0, 99)
+                    synchronized(gate) {
+                        if (open && percent > previous && !cancelled) {
+                            previous = percent
+                            Queue.replace(clip.copy(status = stage, progress = percent, started = start))
+                            manager.notify(1, notification(label, percent))
+                        }
+                    }
+                })
+                try {
+                    checkActive()
+                    FFmpegKitConfig.ffmpegExecute(session)
+                } finally {
+                    synchronized(gate) { open = false }
+                }
                 checkActive()
                 if (!ReturnCode.isSuccess(session.returnCode) || temp.length() == 0L) {
                     if (!cpu) {
@@ -138,7 +165,7 @@ class EncodeService : Service() {
                         continue
                     }
                     error(session.failStackTrace?.take(150)
-                        ?: session.output?.takeLast(160)?.ifBlank { null } ?: "Cannot encode this format")
+                        ?: session.output?.takeLast(160)?.ifBlank { null } ?: "Blackhole could not encode this format.")
                 }
                 val problem = verify(temp, src, plan)
                 if (problem != null) {
@@ -148,25 +175,29 @@ class EncodeService : Service() {
                 }
                 val cap = plan.target
                 if (cap == null || temp.length() <= cap) break
-                check(++retries <= 3) { "Could not meet the size limit. Raise it or shorten the clip." }
+                check(++retries <= 3) { "Blackhole could not meet the size limit. Raise it or shorten the clip." }
                 rate = (rate * (cap.toDouble() / temp.length()) * .91).toInt().coerceAtLeast(64)
                 if (retries >= 2) cpu = true
             }
             Queue.replace(clip.copy(status = "Saving…", progress = 99))
             val crc = if (config.checksum) CRC32() else null
-            val result = publish(clip.name, temp, crc)
+            val saved = if (clip.overwrite) replaceOrCopy(clip, temp, crc)
+                else Saved(publish(clip.name, temp, crc), "")
+            val result = saved.uri
             val saving = if (src.bytes > 0) {
                 val delta = ((1 - temp.length().toDouble() / src.bytes) * 100).toInt()
                 if (delta >= 0) " • $delta% smaller" else " • ${-delta}% larger"
             } else ""
             val hash = if (crc == null) "" else "\nCRC32 %08X".format(crc.value)
-            Queue.replace(clip.copy(status = "${bytes(temp.length())}$saving$hash", progress = 100, output = result))
+            Queue.replace(clip.copy(status = "${bytes(temp.length())}$saving$hash${saved.note}", progress = 100, output = result, phase = Phase.DONE, resultBytes = temp.length()))
         } finally {
-            generation++
-            FFmpegKitConfig.enableStatisticsCallback(null)
             temp.delete()
         }
     }
+
+    private fun replaceOrCopy(clip: Clip, file: File, crc: CRC32?) =
+        replaceVideo(clip, file, crc, ::checkActive) ?: Saved(publish(clip.name, file, crc),
+            "\nBlackhole saved a copy because this file could not be replaced.")
 
     private fun publish(name: String, file: File, crc: CRC32?): Uri {
         val values = ContentValues().apply {
@@ -207,6 +238,10 @@ class EncodeService : Service() {
 
     private fun cancelBatch() {
         cancelled = true
+        Queue.stopping.value = true
+        Queue.clips.value = Queue.clips.value.map {
+            if (it.phase == Phase.WAITING) it.copy(phase = Phase.FAILED, status = "Cancelled") else it
+        }
         FFmpegKit.cancel()
     }
 
@@ -216,7 +251,13 @@ class EncodeService : Service() {
     }
 
     override fun onDestroy() {
-        if (running) cancelBatch()
+        if (running) {
+            cancelBatch()
+            running = false
+            lock?.let { if (it.isHeld) it.release() }
+            Queue.busy.value = false
+            Queue.stopping.value = false
+        }
         scope.cancel()
         super.onDestroy()
     }

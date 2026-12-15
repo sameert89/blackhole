@@ -39,4 +39,15 @@ class PlanTest {
         assertTrue("hevc_mediacodec" in config.arguments("input", "out", src, p, false, p.rate))
         assertTrue("libx265" in config.arguments("input", "out", src, p, true, p.rate))
     }
+
+    @Test fun estimatesRespectTheCap() {
+        val cfg = presets.getValue("Discord")
+        assertTrue(cfg.estimate(src) in 1L..10000000L)
+        assertTrue(Settings(quality = "High").estimate(src) > Settings(quality = "Low").estimate(src))
+    }
+
+    @Test fun parallelFinishUsesTheFirstFreeSlot() {
+        assertEquals(55.0, finishSeconds(listOf(10.0, 40.0), listOf(30.0, 15.0), 2), .001)
+        assertEquals(85.0, finishSeconds(listOf(10.0, 40.0), listOf(30.0, 15.0), 1), .001)
+    }
 }

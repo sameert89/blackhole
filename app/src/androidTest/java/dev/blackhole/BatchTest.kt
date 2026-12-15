@@ -39,8 +39,10 @@ class BatchTest {
         }
         try {
             assertTrue(inputs.toString(), inputs.all { it.source?.audio == true })
-            Queue.clips.value = inputs
+            Queue.clips.value = emptyList()
+            Queue.parallel.value = 2
             Queue.settings.value = presets.getValue("Discord").copy(limit = "0.20", checksum = true)
+            Queue.enqueue(inputs, Queue.settings.value, false)
             ActivityScenario.launch(MainActivity::class.java).use { activity ->
                 activity.onActivity {
                     Queue.busy.value = true

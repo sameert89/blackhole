@@ -26,7 +26,7 @@ data class Settings(
 ) {
     fun cap(): Long? = if (limit.isBlank()) null else {
         val mb = limit.toDoubleOrNull()
-        require(mb != null && mb in 0.1..100000.0) { "Enter a limit from 0.1 to 100000 MB" }
+        require(mb != null && mb in 0.1..100000.0) { "Enter a limit from 0.1 to 100000 MB." }
         (mb * 1_000_000).toLong()
     }
 }
@@ -44,7 +44,7 @@ data class Plan(val width: Int, val height: Int, val rate: Int, val audio: Int,
                 val target: Long?, val fixed: Boolean)
 
 fun Settings.plan(src: Source): Plan {
-    require(src.seconds > 0 && min(src.width, src.height) >= 2) { "Missing video duration or dimensions" }
+    require(src.seconds > 0 && min(src.width, src.height) >= 2) { "The video duration or dimensions are missing." }
     val cap = cap()
     val rate = if (fps == 0) src.fps else min(fps, src.fps)
     val budget = cap?.let { floor((it - 16384) * 0.94 * 8 / src.seconds / 1000).toInt() }
@@ -71,11 +71,11 @@ fun Settings.plan(src: Source): Plan {
         .roundToInt().coerceIn(100, 150000)
     val kbps = when {
         budget != null -> {
-            require(budget - sound >= 80) { "Limit too small for this duration. Raise it or mute audio." }
+            require(budget - sound >= 80) { "The limit is too low for this duration. Raise it or mute the audio." }
             min(budget - sound, suggested)
         }
         bitrate.isNotBlank() -> bitrate.toIntOrNull()?.takeIf { it in 80..150000 }
-            ?: error("Enter a video bitrate from 80 to 150000 kb/s")
+            ?: error("Enter a video bitrate from 80 to 150000 kb/s.")
         else -> suggested
     }
     return Plan(w, h, kbps, sound, cap, cap != null || bitrate.isNotBlank())
@@ -113,3 +113,24 @@ fun Settings.arguments(input: String, output: String, src: Source, p: Plan,
     if (fastStart) addAll(listOf("-movflags", "+faststart"))
     add(output)
 }.toTypedArray()
+
+fun Settings.estimate(src: Source): Long {
+    val p = plan(src)
+    val factor = if (software && !p.fixed) 2.0.pow((23 - crf) / 6.0) else 1.0
+    val video = if (software && !p.fixed) p.width.toDouble() * p.height *
+        (if (fps > 0) min(fps, src.fps) else src.fps) * .078 / 1000 * factor *
+        (if (hevc) .7 else 1.0) else p.rate.toDouble()
+    val total = ((video + p.audio) * 125 * src.seconds * 1.015 + 4096).toLong()
+    return min(total, p.target ?: Long.MAX_VALUE)
+}
+
+// Schedule the remaining work into the first available encoder slot.
+fun finishSeconds(active: List<Double>, waiting: List<Double>, slots: Int): Double {
+    val lanes = MutableList(max(slots, active.size)) { active.getOrElse(it) { 0.0 } }
+    repeat(lanes.size - slots) { lanes.removeAt(lanes.indices.minBy { lanes[it] }) }
+    for (time in waiting) {
+        val index = lanes.indices.minBy { lanes[it] }
+        lanes[index] += time
+    }
+    return lanes.maxOrNull() ?: 0.0
+}
