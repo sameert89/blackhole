@@ -40,7 +40,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         Recovery.restore(this)
         val prefs = getSharedPreferences("config", MODE_PRIVATE)
-        Queue.settings.update { it.copy(folder = prefs.getString("folder", "").orEmpty(),
+        Queue.settings.update { it.copy(smallerOnly = prefs.getBoolean("smallerOnly", true),
+            folder = prefs.getString("folder", "").orEmpty(),
             pattern = prefs.getString("pattern", "{name}_BH").orEmpty()) }
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(
@@ -86,13 +87,20 @@ private fun Home() {
     }
     val add: () -> Unit = { pick.launch(arrayOf("video/*")) }
     val count = clips.count { it.active }
+    val excluded = draft.count { it.source?.let(config::skipInput) == true }
     val planned = remember(draft, config) {
-        runCatching { draft.sumOf { config.estimate(requireNotNull(it.source)) } }
+        runCatching {
+            draft.sumOf {
+                val src = requireNotNull(it.source)
+                if (config.skipInput(src)) 0L else config.estimate(src)
+            }
+        }
     }
     fun launch(items: List<Clip>, settings: Settings, replace: Boolean): Boolean {
         if (Queue.stopping.value) return false
         val wasBusy = Queue.busy.value
         items.forEach { clip ->
+            if (clip.source?.let(settings::skipInput) == true) return@forEach
             runCatching {
                 ctx.contentResolver.takePersistableUriPermission(clip.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 if (replace) ctx.contentResolver.takePersistableUriPermission(clip.uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
@@ -129,12 +137,14 @@ private fun Home() {
     Scaffold(bottomBar = {
         Column(Modifier.imePadding().background(ink)) {
             if (tab == 0 && draft.isNotEmpty()) {
+                if (excluded > 0) Text("Skipping $excluded of ${draft.size} · No estimated savings", Modifier.padding(horizontal = 20.dp), color = warning)
                 if (overwrite) Text("Blackhole will replace writable MP4 files.", Modifier.padding(horizontal = 20.dp), color = warning)
                 Button(onClick = { if (overwrite) confirm = true else submit() },
-                    enabled = !stopping && planned.isSuccess,
+                    enabled = !stopping && planned.isSuccess && excluded < draft.size,
                     modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp).fillMaxWidth().heightIn(min = 54.dp)) {
                     val action = if (busy) "Add to queue" else "Start compression"
-                    Text("$action (${draft.size}) · ${config.preset}", fontSize = 16.sp)
+                    Text(if (draft.size == excluded) "No videos are expected to shrink"
+                        else "$action (${draft.size - excluded}) · ${config.preset}", fontSize = 16.sp)
                 }
             }
             NavigationBar(containerColor = panel) {
@@ -185,7 +195,8 @@ private fun Home() {
                         }
                         item {
                             if (planned.isSuccess) {
-                                Title("Estimated output  ·  ${bytes(planned.getOrThrow())}")
+                                if (excluded > 0) Hint("Blackhole will skip $excluded of ${draft.size} videos because the estimates show no savings.")
+                                if (excluded < draft.size) Title("Estimated output  ·  ${bytes(planned.getOrThrow())}")
                                 Hint("Actual sizes depend on the video content and encoder.")
                             } else if (draft.none { it.source == null }) {
                                 Text(planned.exceptionOrNull()?.message.orEmpty(), color = warning)
@@ -193,7 +204,8 @@ private fun Home() {
                         }
                     }
                     item { Controls(config) {
-                        Queue.settings.value = it.copy(folder = config.folder, pattern = config.pattern)
+                        Queue.settings.value = it.copy(folder = config.folder, pattern = config.pattern,
+                            smallerOnly = config.smallerOnly)
                     } }
                     item { Output(config, draft.firstOrNull()?.name ?: "Holiday.mp4", overwrite) { overwrite = it } }
                 }

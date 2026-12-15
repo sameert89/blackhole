@@ -63,4 +63,29 @@ class PlanTest {
         assertEquals("Trip_HEVC.mp4", Settings(hevc = true, pattern = "{name}_{codec}").filename("Trip.mov"))
         assertFalse(Settings(pattern = "../{name}").filename("Test").contains('/'))
     }
+
+    @Test fun mixedPortraitBatchSkipsOnlyTheFileThatWouldGrow() {
+        val config = Settings(shortEdge = 720, hevc = true, fps = 30, bitrate = "1000", audio = 64)
+        val reel = Source(480, 854, 60.0, 30, true, 4500000)
+        val ten = List(9) { src.copy(seconds = 60.0) } + reel
+        assertEquals(listOf(reel), ten.filter(config::skipInput))
+        assertTrue(config.estimate(reel) > reel.bytes * 1.79)
+        assertFalse(config.skipInput(reel.copy(bytes = 14000000)))
+        assertFalse(config.copy(smallerOnly = false).skipInput(reel))
+        assertEquals(480, config.plan(reel).width)
+        assertEquals(720, config.plan(src).width)
+        assertEquals(478, config.plan(reel.copy(width = 479)).width)
+    }
+
+    @Test fun noSavingsIncludesEqualSizeAndFinalOvershoot() {
+        val config = Settings()
+        val equal = src.copy(bytes = config.estimate(src))
+        assertTrue(config.skipInput(equal))
+        assertTrue(config.skipResult(100, 100))
+        assertTrue(config.skipResult(100, 101))
+        assertFalse(config.skipResult(100, 99))
+        assertFalse(config.copy(smallerOnly = false).skipResult(100, 101))
+        assertFalse(config.skipInput(src.copy(bytes = 0)))
+        assertTrue(config.skipResult(0, 100))
+    }
 }

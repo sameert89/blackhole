@@ -147,6 +147,17 @@ fun Preferences() {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Text("Settings", fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        val config by Queue.settings.collectAsState()
+        Panel {
+            toggle("Skip videos that won’t shrink", config.smallerOnly) { enabled ->
+                Queue.settings.value = config.copy(smallerOnly = enabled)
+                ctx.getSharedPreferences("config", Context.MODE_PRIVATE).edit()
+                    .putBoolean("smallerOnly", enabled).apply()
+            }
+            Hint(if (config.smallerOnly)
+                "Blackhole skips videos when the estimated size is at least as large as the original. It also checks the final size before saving."
+                else "Blackhole processes every video, even if the result is larger.")
+        }
         Panel {
             Title("Parallel encoding")
             Hint("Choose how many videos can run at once. Extra jobs use more memory and may slow down a hot phone.")

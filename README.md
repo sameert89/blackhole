@@ -14,6 +14,12 @@ Open [Android APK builds](https://github.com/sameert89/blackhole/actions/workflo
 4. Start compression. Open **Queue** for progress and the estimated finish time. Switch to **Compress** to add more videos with different settings. Each queued item keeps its own settings. You can remove a waiting video without stopping the rest.
 5. Tap an output thumbnail to play it or use **Share**. Clearing history only removes entries from the app.
 
+### Avoid larger files
+
+**Settings → Skip videos that won’t shrink** is on by default. Each input gets its own estimate including audio and MP4 overhead. The compression screen shows the skip count and excludes those files from the total. Skipped entries appear in the queue without using an encoder slot. For example, a 480p reel in a 720p batch stays at 480p and is skipped if the estimate is at least as large as its source. A higher-bitrate 480p reel can still benefit from compression.
+
+Estimates are approximate, especially for CRF. Blackhole checks the final byte count before saving a copy or replacing a file. If the result is equal or larger, or the original size cannot be verified, it keeps the original and discards the temporary file. Turn the switch off for conversions where the format matters more than saving space. The setting is captured when each job is queued.
+
 ### Parallel encoding and battery
 
 In **Settings**, choose one to three simultaneous videos. One is the default. Extra jobs can be slower on a phone with limited encoder capacity. Battery Saver restricts new starts to a single slot while ongoing jobs finish. For longer batches, follow the link in Settings to the Android app info screen, then choose the unrestricted battery option if available.

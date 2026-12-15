@@ -26,7 +26,7 @@ class BatchTest {
             "testsrc2=size=320x240:rate=24", "-f", "lavfi", "-i", "sine=frequency=440",
             "-t", "4", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", sample.path))
         assertTrue(session.output, ReturnCode.isSuccess(session.returnCode))
-        val inputs = (1..3).map { index ->
+        val inputs = (1..4).map { index ->
             val uri = checkNotNull(resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
                 ContentValues().apply {
                     put(MediaStore.Video.Media.IS_PENDING, 1)
@@ -46,6 +46,12 @@ class BatchTest {
             Queue.parallel.value = 2
             Queue.settings.value = presets.getValue("Discord").copy(limit = "0.20", checksum = true)
             Queue.enqueue(inputs.take(2), Queue.settings.value, false)
+            val skip = inputs[2]
+            Queue.enqueue(listOf(skip), Settings(bitrate = "100000"), true)
+            val skipped = Queue.clips.value.single { it.uri == skip.uri }
+            assertEquals(Phase.SKIPPED, skipped.phase)
+            assertFalse(skipped.active)
+            assertNull(skipped.output)
             ActivityScenario.launch(MainActivity::class.java).use { activity ->
                 activity.onActivity {
                     Queue.busy.value = true
@@ -75,9 +81,13 @@ class BatchTest {
                 assertNotNull(notice.contentIntent)
                 assertEquals("Cancel queue", notice.actions.first().title.toString())
                 runBlocking { withTimeout(120000) { Queue.busy.first { !it } } }
-                assertEquals(3, Queue.clips.value.size)
-                assertEquals(listOf("Discord", "Discord", "Custom"), Queue.clips.value.map { it.config.preset })
-                Queue.clips.value.forEach {
+                assertEquals(4, Queue.clips.value.size)
+                assertEquals(skipped, Queue.clips.value.single { it.uri == skip.uri })
+                assertArrayEquals(sample.readBytes(), resolver.openInputStream(skip.uri)!!.use { it.readBytes() })
+                val completed = Queue.clips.value.filterNot { it.phase == Phase.SKIPPED }
+                assertEquals(3, completed.size)
+                assertEquals(listOf("Discord", "Discord", "Custom"), completed.map { it.config.preset })
+                completed.forEach {
                     assertTrue(it.status, it.status.contains("CRC32"))
                     val output = checkNotNull(it.output)
                     val data = checkNotNull(resolver.openInputStream(output)).use { stream -> stream.readBytes() }

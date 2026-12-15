@@ -7,7 +7,7 @@ import android.provider.OpenableColumns
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 
-enum class Phase { DRAFT, WAITING, RUNNING, DONE, FAILED }
+enum class Phase { DRAFT, WAITING, RUNNING, DONE, SKIPPED, FAILED }
 
 data class Clip(val uri: Uri, val name: String, val source: Source? = null,
                 val status: String = "Reading video…", val progress: Int = 0,
@@ -24,8 +24,13 @@ object Queue {
     val settings = MutableStateFlow(Settings())
 
     fun enqueue(items: List<Clip>, config: Settings, overwrite: Boolean) {
-        val jobs = items.map { it.copy(config = config, overwrite = overwrite,
-            phase = Phase.WAITING, status = "Waiting", progress = 0) }
+        val jobs = items.map { clip ->
+            val src = requireNotNull(clip.source)
+            if (config.skipInput(src)) clip.copy(config = config, overwrite = false,
+                phase = Phase.SKIPPED, status = "Skipped. The estimated output (${bytes(config.estimate(src))}) would save no space.")
+            else clip.copy(config = config, overwrite = overwrite,
+                phase = Phase.WAITING, status = "Waiting", progress = 0)
+        }
         clips.update { list ->
             val active = list.filter { it.phase == Phase.WAITING || it.phase == Phase.RUNNING }
             val unique = jobs.filter { job -> active.none { it.uri == job.uri } }

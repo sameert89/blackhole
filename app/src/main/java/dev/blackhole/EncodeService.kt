@@ -146,6 +146,13 @@ class EncodeService : Service() {
 
     private suspend fun encode(clip: Clip, config: Settings) {
         val src = requireNotNull(clip.source)
+        fun skip(reason: String) {
+            Queue.replace(clip.copy(phase = Phase.SKIPPED, status = "Skipped. $reason", progress = 0))
+        }
+        if (config.skipInput(src)) {
+            skip("The estimated output would save no space.")
+            return
+        }
         val plan = config.plan(src)
         val temp = File.createTempFile("encode-", ".mp4", cacheDir)
         val surface = File.createTempFile("surface-", ".mp4", cacheDir)
@@ -227,6 +234,18 @@ class EncodeService : Service() {
                 check(++retries <= 3) { "Blackhole could not meet the size limit. Raise it or shorten the clip." }
                 rate = (rate * (cap.toDouble() / temp.length()) * .91).toInt().coerceAtLeast(64)
                 if (retries >= 2) cpu = true
+            }
+            checkActive()
+            if (config.smallerOnly) {
+                // The provider's indexed size may be stale. Prefer the current descriptor.
+                val current = runCatching {
+                    contentResolver.openFileDescriptor(clip.uri, "r")?.use { it.statSize }
+                }.getOrNull()?.takeIf { it > 0 } ?: src.bytes
+                if (config.skipResult(current, temp.length())) {
+                    skip(if (current <= 0) "Blackhole could not verify the original size."
+                        else "The output (${bytes(temp.length())}) was no smaller than the original (${bytes(current)}).")
+                    return
+                }
             }
             Queue.replace(clip.copy(status = "Saving…", progress = 99))
             val crc = if (config.checksum) CRC32() else null

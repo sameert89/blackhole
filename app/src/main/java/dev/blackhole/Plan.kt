@@ -24,7 +24,8 @@ data class Settings(
     val fastStart: Boolean = true,
     val deinterlace: Boolean = false,
     val folder: String = "",
-    val pattern: String = "{name}_BH"
+    val pattern: String = "{name}_BH",
+    val smallerOnly: Boolean = true
 ) {
     fun cap(): Long? = if (limit.isBlank()) null else {
         val mb = limit.toDoubleOrNull()
@@ -65,7 +66,7 @@ fun Settings.plan(src: Source): Plan {
     }
     val edge = min(ceiling, if (shortEdge == 0) Int.MAX_VALUE else shortEdge)
     val ratio = min(1.0, edge.toDouble() / min(src.width, src.height))
-    fun even(n: Int) = max(2, (n * ratio / 2).roundToInt() * 2)
+    fun even(n: Int) = ((n * ratio / 2).roundToInt() * 2).coerceIn(2, n - n % 2)
     val w = even(src.width)
     val h = even(src.height)
     val density = when (quality) { "Low" -> .044; "High" -> .13; else -> .078 }
@@ -116,6 +117,14 @@ fun Settings.arguments(input: String, output: String, src: Source, p: Plan,
     if (fastStart) addAll(listOf("-movflags", "+faststart"))
     add(output)
 }.toTypedArray()
+
+// Compare the estimate for this source, including audio and MP4 overhead.
+// Invalid plans still go through normal input validation.
+fun Settings.skipInput(src: Source): Boolean = smallerOnly && src.bytes > 0 &&
+    runCatching { estimate(src) >= src.bytes }.getOrDefault(false)
+
+fun Settings.skipResult(original: Long, encoded: Long): Boolean =
+    smallerOnly && (original <= 0L || encoded >= original)
 
 fun Settings.estimate(src: Source): Long {
     val p = plan(src)

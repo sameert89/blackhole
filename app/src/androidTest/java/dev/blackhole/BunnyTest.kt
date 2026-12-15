@@ -40,7 +40,7 @@ class BunnyTest {
                     val raw = File(dir, "actual.rgb")
                     try {
                         check(clip.source?.audio == true) { "Input probe failed: $clip" }
-                        val config = Settings("Custom", hevc = hevc, speed = "ultrafast", audio = 96)
+                        val config = Settings("Custom", smallerOnly = false, hevc = hevc, speed = "ultrafast", audio = 96)
                         activity.onActivity {
                             Queue.clips.value = emptyList()
                             Queue.enqueue(listOf(clip), config, false)

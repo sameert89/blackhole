@@ -55,9 +55,13 @@ fun VideoCard(clip: Clip, config: Settings, preview: (Uri) -> Unit, remove: () -
                 Icon(Icons.Rounded.Close, "Remove from list")
             }
         }
-        if (clip.phase != Phase.DRAFT) Hint("${config.preset} · " +
+        if (clip.phase != Phase.DRAFT && clip.phase != Phase.SKIPPED) Hint("${config.preset} · " +
             (if (clip.overwrite) "Replace where possible" else config.folderLabel()))
-        if (clip.phase != Phase.DONE) clip.source?.let { src ->
+        if (clip.active || clip.phase == Phase.DRAFT) clip.source?.let { src ->
+            if (config.skipInput(src)) {
+                Text("Will skip · Estimated size ${bytes(config.estimate(src))}", color = warning)
+                return@let
+            }
             runCatching { config.estimate(src) }.getOrNull()?.let {
                 Text("Estimated size · ${bytes(it)}", color = accent)
             }
