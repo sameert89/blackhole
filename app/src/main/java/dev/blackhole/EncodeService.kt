@@ -19,7 +19,7 @@ class EncodeService : Service() {
     @Volatile private var cancelled = false
     private var workers = 0
     private var lock: PowerManager.WakeLock? = null
-    private var running = false
+    @Volatile private var running = false
 
     override fun onCreate() {
         super.onCreate()
@@ -87,11 +87,11 @@ class EncodeService : Service() {
                 try {
                     encode(clip, clip.config)
                 } catch (e: Exception) {
-                    Queue.replace(clip.copy(phase = Phase.FAILED, progress = 0,
+                    if (running) Queue.replace(clip.copy(phase = Phase.FAILED, progress = 0,
                         status = if (cancelled) "Cancelled" else e.message?.take(220) ?: "Encoding failed."))
                 } finally {
                     withContext(NonCancellable + Dispatchers.Main) {
-                        Recovery.save(this@EncodeService)
+                        if (!cancelled) Recovery.save(this@EncodeService)
                         workers--
                         if (running) pump()
                     }
@@ -306,7 +306,9 @@ class EncodeService : Service() {
         running = false
         Queue.busy.value = false
         Queue.clips.value = Queue.clips.value.map {
-            if (it.phase == Phase.RUNNING) it.copy(phase = Phase.WAITING, status = "Android paused this job.") else it
+            if (it.phase != Phase.RUNNING) it
+            else if (it.overwrite) it.copy(phase = Phase.FAILED, status = "Check the original and backup before trying again.")
+            else it.copy(phase = Phase.WAITING, status = "Android paused this job.")
         }
         stopSelf()
     }

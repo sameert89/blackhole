@@ -10,7 +10,7 @@ Open [Android APK builds](https://github.com/sameert89/blackhole/actions/workflo
 
 1. Open **Compress** and select videos. Tap a thumbnail for playback. The screen shows approximate output sizes for individual videos and the selection.
 2. Choose **Presets** for fixed settings or **Custom** to edit a copy of a preset. Custom controls include the size ceiling, quality, bitrate and codec. Estimates for CRF depend heavily on content.
-3. Leave **Replace originals** off to save new MP4s to **Movies/Blackhole**. Turning it on requires confirmation each time. Read the replacement section below.
+3. In **Output**, choose a destination folder and filename pattern. The default is **Movies/Blackhole** and `{name}_BH.mp4`. You can combine `{name}`, `{codec}` and `{preset}`. The app remembers these choices for new jobs. Leave **Replace originals** off to save new MP4s. Turning it on requires confirmation each time. Read the replacement section below.
 4. Start compression. Open **Queue** for progress and the estimated finish time. Switch to **Compress** to add more videos with different settings. Each queued item keeps its own settings. You can remove a waiting video without stopping the rest.
 5. Tap an output thumbnail to play it or use **Share**. Clearing history only removes entries from the app.
 
@@ -34,18 +34,25 @@ Only opt in for videos you are willing to lose. Replacement requires a writable,
 | WhatsApp | AVC, up to 30 fps | 720 | AAC 96 kb/s | 16 MB |
 | Discord | AVC, up to 30 fps | 720 | AAC 96 kb/s | 10 MB |
 
-These are editable starting points. MB means 1,000,000 bytes. A ceiling reserves muxing overhead and audio, reduces resolution for tight budgets, and allows up to three size retries. The app checks actual bytes before publishing to **Movies/Blackhole**. Some short videos finish well below the ceiling. If the budget is impossible, increase it or mute the audio.
+These are editable starting points. MB means 1,000,000 bytes. A ceiling reserves muxing overhead and audio, reduces resolution for tight budgets, and allows up to three size retries. The app checks actual bytes before publishing to your destination. Some short videos finish well below the ceiling. If the budget is impossible, increase it or mute the audio.
 
-Hardware-first encoding uses Android MediaCodec with a bitrate derived from resolution, frame rate, codec and quality. A failed encode retries with x264 or x265. For constant quality, enable software encoding and clear both numeric targets. A lower CRF generally keeps more detail. Custom bitrate and size modes override CRF. CRC32 is an optional checksum computed when saving the output.
+Hardware-first encoding uses Media3 to feed MediaCodec through a surface. FFmpeg copies the resulting video track and encodes audio. This requires room for an intermediate video. Custom keyframe intervals and deinterlacing use software. Blackhole compares decoded samples from three points before accepting a surface encode. If export or validation fails, it retries using x264 or x265. The sample check cannot guarantee every frame. Check the result before deleting originals. For constant quality, enable software encoding and clear both numeric targets. A lower CRF generally keeps more detail. Custom bitrate and size modes override CRF. CRC32 is an optional checksum computed when saving the output.
 
 ## Limits
 
 - MP4, 8-bit video, first video track and optional first audio track. No subtitle transfer or HDR preservation guarantee. Archival is lossy. Keep originals.
 - Encoding can increase file size. Allow space for a temporary output plus a saved copy. Device encoders, thermal limits and input formats affect speed.
-- The foreground service can continue while the UI is closed. Queue state lives in memory and does not survive process death or system time limits.
+- The foreground service can continue while the UI is closed. On first launch, allow notifications for live progress. A separate one-time prompt links to App info. You can also change both choices later in Settings.
+- Blackhole saves unfinished jobs and asks Android to restart its foreground service if the process is reclaimed. Interrupted copies restart from the beginning. Reopen Queue and tap **Resume queue** if Android does not restart it. Interrupted replacements require review. Some providers may require picking the source again. System time limits, force-stop and vendor battery controls can still interrupt a job.
 
 ## Development
 
 Use JDK 17, Gradle 8.13 and Android SDK 36. Run `gradle :app:testDebugUnitTest :app:assembleDebug`. Run `gradle :app:connectedDebugAndroidTest` with an Android 16 emulator to test a concurrent batch, a late addition and replacement through MediaStore. The workflow also checks the APK signature and 16 KB ZIP alignment.
 
 The native dependency is [FFmpegKit Min GPL](https://github.com/ffmpegkit-maintained/ffmpeg) 8.1.7 with x264 and x265. Review its GPLv3 license and corresponding source requirements before redistributing builds.
+
+## Codec regression tests
+
+CI downloads [Big Buck Bunny](https://www.bigbuckbunny.org/), © 2008 Blender Foundation, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). The test changes the duration, resolution, frame rate, compression and soundtrack. It uses a two-second scene with a generated tone so each audio codec has the same input. Run `bash ci/bunny.sh` with FFmpeg before the connected tests. Fixtures are packaged only in the instrumentation APK.
+
+The matrix includes AVC, HEVC, 10-bit HEVC, AV1, VP8, VP9, MPEG-4 Part 2, ProRes and MPEG-2 across ten input files. For each, the Android test requests AVC and HEVC, checks the video and AAC tracks, then decodes all output frames and compares downscaled RGB values against the reference. Separate portrait tests exercise both 720p and 1080p HEVC at 30 fps. Emulators may use software encoders.

@@ -40,8 +40,8 @@ object Queue {
 
 fun Context.inspect(uri: Uri): Clip {
     var name = uri.lastPathSegment ?: "Video"
+    var size = 0L
     return try {
-        var size = 0L
         contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
             null, null, null)?.use {
             if (it.moveToFirst()) {
@@ -67,11 +67,35 @@ fun Context.inspect(uri: Uri): Clip {
             val frames = meta(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT)
             val fps = if (frames > 0) Math.round(frames / seconds).toInt().coerceIn(1, 240) else 30
             val audio = reader.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
+            if (!audio || name.substringAfterLast('.').lowercase() in setOf("ts", "avi", "mov", "mkv", "webm")) {
+                probe(uri, name, size)?.let { return it }
+            }
             Clip(uri, name, Source(if (rotate) h else w, if (rotate) w else h, seconds, fps, audio, size), "Ready")
         } finally {
             reader.release()
         }
-    } catch (e: Exception) { Clip(uri, name, status = "Cannot read video. ${e.message.orEmpty().take(130)}") }
+    } catch (_: Exception) { probe(uri, name, size) ?: Clip(uri, name, status = "Blackhole cannot read this video. Try a local, unprotected file.") }
 }
 
 fun bytes(n: Long) = if (n <= 0) "Unknown size" else "%.2f MB".format(n / 1e6)
+
+// Some Android extractors reject a container or omit an unsupported audio track.
+private fun Context.probe(uri: Uri, name: String, size: Long): Clip? = runCatching {
+    val path = com.arthenica.ffmpegkit.FFmpegKitConfig.getSafParameterForRead(this, uri)
+    val info = com.arthenica.ffmpegkit.FFprobeKit.getMediaInformation(path).mediaInformation.allProperties
+    val array = info.getJSONArray("streams")
+    val streams = (0 until array.length()).map { array.getJSONObject(it) }
+    val video = streams.first { it.optString("codec_type") == "video" &&
+        it.optJSONObject("disposition")?.optInt("attached_pic") != 1 }
+    val w = video.getInt("width")
+    val h = video.getInt("height")
+    val time = info.getJSONObject("format").optDouble("duration", video.optDouble("duration"))
+    require(w > 0 && h > 0 && time.isFinite() && time > 0)
+    val flip = (video.optJSONArray("side_data_list")?.optJSONObject(0)?.optInt("rotation")
+        ?: video.optJSONObject("tags")?.optInt("rotate") ?: 0) % 180 != 0
+    val ratio = video.optString("avg_frame_rate").split("/")
+    val fps = (ratio.first().toDoubleOrNull() ?: 0.0) / (ratio.last().toDoubleOrNull() ?: 1.0)
+    Clip(uri, name, Source(if (flip) h else w, if (flip) w else h, time,
+        if (fps in 1.0..240.0) Math.round(fps).toInt() else 30,
+        streams.any { it.optString("codec_type") == "audio" }, size), "Ready")
+}.getOrNull()

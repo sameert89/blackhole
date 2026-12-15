@@ -22,6 +22,10 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose Blackhole.apk
           "$ANDROID_HOME/build-tools/35.0.0/zipalign" -c -P 16 4 Blackhole.apk
           sha256sum Blackhole.apk > SHA256SUMS
+      - name: Prepare Big Buck Bunny codec matrix
+        run: |
+          if ! command -v ffmpeg; then sudo apt-get update -qq && sudo apt-get install -y ffmpeg; fi
+          bash ci/bunny.sh
       - name: Enable KVM
         run: sudo chmod 666 /dev/kvm
       - name: Exercise a batch on Android 16
@@ -31,7 +35,9 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          script: gradle :app:connectedDebugAndroidTest
+          script: |
+            gradle :app:connectedDebugAndroidTest || (adb logcat -d -s BlackholeTest:I AndroidRuntime:E && exit 1)
+            adb logcat -d -s BlackholeTest:I
       - name: Show test failures
         if: failure()
         run: find app/build/outputs/androidTest-results -name "*.xml" -exec cat {} + || true
