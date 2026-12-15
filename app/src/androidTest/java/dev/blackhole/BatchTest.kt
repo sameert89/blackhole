@@ -1,0 +1,61 @@
+package dev.blackhole
+
+import android.content.ContentValues
+import android.content.Intent
+import android.provider.MediaStore
+import androidx.test.core.app.ActivityScenario
+import androidx.test.platform.app.InstrumentationRegistry
+import com.arthenica.ffmpegkit.FFmpegKit
+import com.arthenica.ffmpegkit.ReturnCode
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.*
+import org.junit.Test
+import java.io.File
+
+class BatchTest {
+    @Test fun encodeBatch() {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val resolver = ctx.contentResolver
+        val sample = File(ctx.cacheDir, "source.mp4")
+        val session = FFmpegKit.executeWithArguments(arrayOf("-y", "-f", "lavfi", "-i",
+            "testsrc2=size=320x240:rate=24", "-f", "lavfi", "-i", "sine=frequency=440",
+            "-t", "4", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", sample.path))
+        assertTrue(session.output, ReturnCode.isSuccess(session.returnCode))
+        val inputs = (1..2).map { index ->
+            val uri = checkNotNull(resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                ContentValues().apply {
+                    put(MediaStore.Video.Media.DISPLAY_NAME, "Sample $index.mp4")
+                    put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                }))
+            resolver.openOutputStream(uri)!!.use { out -> sample.inputStream().use { it.copyTo(out) } }
+            ctx.inspect(uri)
+        }
+        try {
+            assertTrue(inputs.all { it.source?.audio == true })
+            Queue.clips.value = inputs
+            Queue.settings.value = presets.getValue("Discord").copy(limit = "0.20", checksum = true)
+            ActivityScenario.launch(MainActivity::class.java).use { activity ->
+                activity.onActivity {
+                    Queue.busy.value = true
+                    it.startForegroundService(Intent(it, EncodeService::class.java))
+                }
+                runBlocking { withTimeout(120000) { Queue.busy.first { !it } } }
+                assertEquals(2, Queue.clips.value.size)
+                Queue.clips.value.forEach {
+                    assertTrue(it.status, it.status.contains("CRC32"))
+                    val result = ctx.inspect(checkNotNull(it.output))
+                    val src = checkNotNull(result.source)
+                    assertTrue(src.bytes in 1L..200000L)
+                    assertTrue(src.seconds in 3.8..4.3 && src.audio)
+                    assertEquals(320, src.width)
+                }
+            }
+        } finally {
+            Queue.clips.value.mapNotNull { it.output }.plus(inputs.map { it.uri })
+                .forEach { resolver.delete(it, null, null) }
+            sample.delete()
+        }
+    }
+}

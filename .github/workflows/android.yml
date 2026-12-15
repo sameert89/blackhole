@@ -28,3 +28,16 @@ jobs:
           path: |
             Blackhole.apk
             SHA256SUMS
+      - name: Enable KVM
+        run: sudo chmod 666 /dev/kvm
+      - name: Exercise a batch on Android 16
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: gradle :app:connectedDebugAndroidTest
+      - name: Show test failures
+        if: failure()
+        run: find app/build/outputs/androidTest-results -name "*.xml" -exec cat {} + || true
