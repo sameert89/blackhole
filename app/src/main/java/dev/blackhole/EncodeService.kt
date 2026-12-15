@@ -123,8 +123,11 @@ class EncodeService : Service() {
         return try {
             reader.setDataSource(file.absolutePath)
             fun meta(key: Int) = reader.extractMetadata(key)
-            val width = meta(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
-            val height = meta(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
+            val w = meta(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()
+            val h = meta(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()
+            val rotated = (meta(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull() ?: 0) % 180 != 0
+            val width = if (rotated) h else w
+            val height = if (rotated) w else h
             val duration = meta(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
             when {
                 width != plan.width || height != plan.height -> "Unexpected video dimensions $width × $height"
@@ -166,6 +169,7 @@ class EncodeService : Service() {
                         }
                     } catch (e: Exception) {
                         checkActive()
+                        android.util.Log.w("BlackholeCodec", "Surface unavailable: ${e.javaClass.simpleName}")
                         false
                     }
                     if (!success) {
@@ -198,6 +202,7 @@ class EncodeService : Service() {
                 checkActive()
                 if (!ReturnCode.isSuccess(session.returnCode) || temp.length() == 0L) {
                     if (!cpu) {
+                        android.util.Log.w("BlackholeCodec", "Surface video remux failed.")
                         cpu = true
                         continue
                     }
@@ -207,10 +212,12 @@ class EncodeService : Service() {
                 val problem = verify(temp, src, plan)
                 if (problem != null) {
                     if (cpu) error(problem)
+                    android.util.Log.w("BlackholeCodec", problem)
                     cpu = true
                     continue
                 }
                 if (!picturesMatch(clip, temp)) {
+                    android.util.Log.w("BlackholeCodec", "Picture validation failed. Software=$cpu")
                     if (cpu) error("The picture check failed. Blackhole kept the original.")
                     cpu = true
                     continue

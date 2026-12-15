@@ -29,7 +29,9 @@ suspend fun Context.surfaceEncode(clip: Clip, plan: Plan, rate: Int, target: Fil
         .setRequestedVideoEncoderSettings(settings).setEnableFallback(false).build()
     val done = CompletableDeferred<Boolean>()
     val transformer = Transformer.Builder(this@surfaceEncode)
-        .setPortraitEncodingEnabled(true)
+        // Let Media3 use landscape hardware dimensions with a display rotation
+        // when a portrait frame exceeds the encoder's height limit.
+        .setPortraitEncodingEnabled(false)
         .setEncoderFactory(encoders)
         .setVideoMimeType(if (config.hevc) MimeTypes.VIDEO_H265 else MimeTypes.VIDEO_H264)
         .addListener(object : Transformer.Listener {
@@ -37,6 +39,7 @@ suspend fun Context.surfaceEncode(clip: Clip, plan: Plan, rate: Int, target: Fil
                 done.complete(true)
             }
             override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
+                android.util.Log.w("BlackholeCodec", "Surface export failed: ${exportException.errorCodeName} ${exportException.cause?.javaClass?.simpleName}")
                 done.complete(false)
             }
         }).build()
@@ -89,10 +92,14 @@ fun Context.picturesMatch(clip: Clip, target: File): Boolean {
     val src = requireNotNull(clip.source)
     try {
         fun sample(input: String, time: Double): IntArray {
+            // A TS demuxer can seek to a keyframe past the requested frame, even EOF.
+            // Start decoding a short preroll, then select by presentation time.
+            val preroll = minOf(time, 5.0)
+            val seek = if (time > preroll) arrayOf("-ss", (time - preroll).toString()) else emptyArray()
             val result = com.arthenica.ffmpegkit.FFmpegKit.executeWithArguments(arrayOf(
                 "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
-                "-protocol_whitelist", "file,saf,fd,pipe", "-ss", time.toString(),
-                "-threads", "2", "-i", input, "-map", "0:V:0", "-frames:v", "1",
+                "-protocol_whitelist", "file,saf,fd,pipe", *seek,
+                "-threads", "2", "-i", input, "-ss", preroll.toString(), "-map", "0:V:0", "-frames:v", "1",
                 "-vf", "scale=24:24:flags=area,format=rgb24", "-threads", "1",
                 "-f", "rawvideo", raw.path))
             check(com.arthenica.ffmpegkit.ReturnCode.isSuccess(result.returnCode))

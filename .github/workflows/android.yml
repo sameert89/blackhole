@@ -36,8 +36,8 @@ jobs:
           arch: x86_64
           disable-animations: true
           script: |
-            gradle :app:connectedDebugAndroidTest || (adb logcat -d -s BlackholeTest:I AndroidRuntime:E && exit 1)
-            adb logcat -d -s BlackholeTest:I
+            gradle :app:connectedDebugAndroidTest || (adb logcat -d -s BlackholeTest:I BlackholeCodec:W AndroidRuntime:E && exit 1)
+            adb logcat -d -s BlackholeTest:I BlackholeCodec:W
       - name: Show test failures
         if: failure()
         run: find app/build/outputs/androidTest-results -name "*.xml" -exec cat {} + || true
