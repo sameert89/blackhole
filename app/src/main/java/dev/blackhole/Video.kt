@@ -56,7 +56,7 @@ fun VideoCard(clip: Clip, config: Settings, preview: (Uri) -> Unit, remove: () -
             }
         }
         if (clip.phase != Phase.DRAFT) Hint("${config.preset} · " +
-            (if (clip.overwrite) "Replace where possible" else "Save a copy"))
+            (if (clip.overwrite) "Replace where possible" else config.folderLabel()))
         if (clip.phase != Phase.DONE) clip.source?.let { src ->
             runCatching { config.estimate(src) }.getOrNull()?.let {
                 Text("Estimated size · ${bytes(it)}", color = accent)

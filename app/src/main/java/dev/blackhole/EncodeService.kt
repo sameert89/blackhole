@@ -7,6 +7,7 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.*
 import android.provider.MediaStore
+import android.provider.DocumentsContract
 import com.arthenica.ffmpegkit.*
 import kotlinx.coroutines.*
 import java.io.File
@@ -20,6 +21,11 @@ class EncodeService : Service() {
     private var lock: PowerManager.WakeLock? = null
     private var running = false
 
+    override fun onCreate() {
+        super.onCreate()
+        Recovery.restore(this)
+    }
+
     override fun onBind(intent: Intent?) = null
 
     private fun notification(label: String, percent: Int): Notification {
@@ -28,6 +34,10 @@ class EncodeService : Service() {
         val cancel = PendingIntent.getService(this, 2,
             Intent(this, EncodeService::class.java).setAction("stop"), flags)
         return Notification.Builder(this, "encoding")
+            .apply {
+                if (Build.VERSION.SDK_INT >= 31) setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+            }
+            .setCategory(Notification.CATEGORY_PROGRESS)
             .setSmallIcon(R.drawable.orbit).setContentTitle("Blackhole • $percent%")
             .setContentText(label).setOnlyAlertOnce(true).setOngoing(true)
             .setProgress(100, percent, false).setContentIntent(open)
@@ -37,7 +47,7 @@ class EncodeService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == "stop") {
             cancelBatch()
-            if (!running) stopSelf()
+            if (!running) { Queue.stopping.value = false; stopSelf() }
             return START_NOT_STICKY
         }
         if (!running) {
@@ -60,7 +70,7 @@ class EncodeService : Service() {
             }
         }
         pump()
-        return START_NOT_STICKY
+        return START_STICKY
     }
 
     // All claims and releases run on the main thread, including late additions.
@@ -71,20 +81,30 @@ class EncodeService : Service() {
             val next = Queue.clips.value.firstOrNull { it.phase == Phase.WAITING } ?: break
             val clip = next.copy(phase = Phase.RUNNING, status = "Preparing", started = SystemClock.elapsedRealtime())
             Queue.replace(clip)
+            Recovery.save(this)
             workers++
             scope.launch {
                 try {
-                    encode(clip, clip.config, clip.name)
+                    encode(clip, clip.config)
                 } catch (e: Exception) {
                     Queue.replace(clip.copy(phase = Phase.FAILED, progress = 0,
                         status = if (cancelled) "Cancelled" else e.message?.take(220) ?: "Encoding failed."))
                 } finally {
                     withContext(NonCancellable + Dispatchers.Main) {
+                        Recovery.save(this@EncodeService)
                         workers--
                         if (running) pump()
                     }
                 }
             }
+        }
+        if (workers > 0) {
+            val active = Queue.clips.value.filter { it.phase == Phase.RUNNING }
+            val waiting = Queue.clips.value.count { it.phase == Phase.WAITING }
+            val progress = active.map { it.progress }.average().takeIf { it.isFinite() }?.toInt() ?: 0
+            val message = if (active.size == 1 && waiting == 0) active.first().name
+                else "${active.size} running · $waiting waiting"
+            manager.notify(1, notification(message, progress))
         }
         if (workers == 0) {
             running = false
@@ -121,11 +141,12 @@ class EncodeService : Service() {
         }
     }
 
-    private fun encode(clip: Clip, config: Settings, label: String) {
+    private suspend fun encode(clip: Clip, config: Settings) {
         val src = requireNotNull(clip.source)
         val plan = config.plan(src)
         val temp = File.createTempFile("encode-", ".mp4", cacheDir)
-        var cpu = config.software
+        val surface = File.createTempFile("surface-", ".mp4", cacheDir)
+        var cpu = config.software || config.deinterlace || config.gop > 0
         var rate = plan.rate
         var retries = 0
         try {
@@ -135,20 +156,36 @@ class EncodeService : Service() {
                 val engine = if (cpu) "Software" else "MediaCodec"
                 val stage = if (retries == 0) engine else "Size retry $retries • $engine"
                 Queue.replace(clip.copy(status = stage, progress = 0))
-                manager.notify(1, notification(label, 0))
-                val input = FFmpegKitConfig.getSafParameterForRead(this, clip.uri)
-                val arguments = config.arguments(input, temp.path, src, plan, cpu, rate)
+
                 val start = SystemClock.elapsedRealtime()
+                if (!cpu) {
+                    surface.delete()
+                    val success = try {
+                        surfaceEncode(clip, plan, rate, surface, ::checkActive) { percent ->
+                            Queue.replace(clip.copy(status = stage, progress = percent, started = start))
+                        }
+                    } catch (e: Exception) {
+                        checkActive()
+                        false
+                    }
+                    if (!success) {
+                        cpu = true
+                        continue
+                    }
+                }
+                checkActive()
+                val original = if (cpu || plan.audio > 0) FFmpegKitConfig.getSafParameterForRead(this, clip.uri) else ""
+                val arguments = config.arguments(if (cpu) original else surface.path, temp.path, src, plan, cpu, rate, original)
                 val gate = Any()
                 var open = true
                 var previous = 0
                 val session = FFmpegSession.create(arguments, null, null, StatisticsCallback { stats ->
                     val percent = (stats.time / (10.0 * src.seconds)).toInt().coerceIn(0, 99)
                     synchronized(gate) {
-                        if (open && percent > previous && !cancelled) {
+                        if (cpu && open && percent > previous && !cancelled) {
                             previous = percent
                             Queue.replace(clip.copy(status = stage, progress = percent, started = start))
-                            manager.notify(1, notification(label, percent))
+
                         }
                     }
                 })
@@ -173,6 +210,11 @@ class EncodeService : Service() {
                     cpu = true
                     continue
                 }
+                if ((!cpu || clip.overwrite) && !picturesMatch(clip, temp)) {
+                    if (cpu) error("The picture check failed. Blackhole kept the original.")
+                    cpu = true
+                    continue
+                }
                 val cap = plan.target
                 if (cap == null || temp.length() <= cap) break
                 check(++retries <= 3) { "Blackhole could not meet the size limit. Raise it or shorten the clip." }
@@ -182,33 +224,43 @@ class EncodeService : Service() {
             Queue.replace(clip.copy(status = "Saving…", progress = 99))
             val crc = if (config.checksum) CRC32() else null
             val saved = if (clip.overwrite) replaceOrCopy(clip, temp, crc)
-                else Saved(publish(clip.name, temp, crc), "")
+                else Saved(publish(clip, temp, crc), "")
             val result = saved.uri
             val saving = if (src.bytes > 0) {
                 val delta = ((1 - temp.length().toDouble() / src.bytes) * 100).toInt()
                 if (delta >= 0) " • $delta% smaller" else " • ${-delta}% larger"
             } else ""
+            val encoder = if (cpu) "Software" else "Surface encoder"
             val hash = if (crc == null) "" else "\nCRC32 %08X".format(crc.value)
-            Queue.replace(clip.copy(status = "${bytes(temp.length())}$saving$hash${saved.note}", progress = 100, output = result, phase = Phase.DONE, resultBytes = temp.length()))
+            Queue.replace(clip.copy(status = "${bytes(temp.length())}$saving · $encoder$hash${saved.note}", progress = 100, output = result, phase = Phase.DONE, resultBytes = temp.length()))
         } finally {
+            surface.delete()
             temp.delete()
         }
     }
 
     private fun replaceOrCopy(clip: Clip, file: File, crc: CRC32?) =
-        replaceVideo(clip, file, crc, ::checkActive) ?: Saved(publish(clip.name, file, crc),
+        replaceVideo(clip, file, crc, ::checkActive) ?: Saved(publish(clip, file, crc),
             "\nBlackhole saved a copy because this file could not be replaced.")
 
-    private fun publish(name: String, file: File, crc: CRC32?): Uri {
+    private fun publish(clip: Clip, file: File, crc: CRC32?): Uri {
+        val name = clip.config.filename(clip.name)
+        val tree = clip.config.folder.takeIf { it.isNotBlank() }?.let(Uri::parse)
         val values = ContentValues().apply {
-            put(MediaStore.Video.Media.DISPLAY_NAME, name.substringBeforeLast('.').take(60) + "_BH_" +
-                System.currentTimeMillis() + ".mp4")
+            put(MediaStore.Video.Media.DISPLAY_NAME, name)
             put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
             put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/Blackhole")
             put(MediaStore.Video.Media.IS_PENDING, 1)
         }
         val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-        val uri = checkNotNull(contentResolver.insert(collection, values))
+        val uri = if (tree == null) checkNotNull(contentResolver.insert(collection, values))
+        else {
+            val root = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+            checkNotNull(DocumentsContract.createDocument(contentResolver, root, "video/mp4", name)) {
+                "Blackhole cannot write to this folder. Choose another folder."
+            }
+        }
+        check(uri != clip.uri) { "The output would overwrite the input." }
         try {
             checkNotNull(contentResolver.openOutputStream(uri)).use { out ->
                 file.inputStream().use { stream ->
@@ -223,15 +275,17 @@ class EncodeService : Service() {
                 }
             }
             checkActive()
-            values.clear()
-            values.put(MediaStore.Video.Media.IS_PENDING, 0)
-            check(contentResolver.update(uri, values, null, null) == 1)
+            if (tree == null) {
+                values.clear()
+                values.put(MediaStore.Video.Media.IS_PENDING, 0)
+                check(contentResolver.update(uri, values, null, null) == 1)
+            }
             checkNotNull(contentResolver.openFileDescriptor(uri, "r")).use {
-                check(it.statSize == file.length()) { "Saved copy is incomplete" }
+                check(it.statSize == file.length() || it.statSize == -1L) { "Saved copy is incomplete" }
             }
             return uri
         } catch (e: Exception) {
-            runCatching { contentResolver.delete(uri, null, null) }
+            runCatching { if (tree == null) contentResolver.delete(uri, null, null) else DocumentsContract.deleteDocument(contentResolver, uri) }
             throw e
         }
     }
@@ -242,22 +296,31 @@ class EncodeService : Service() {
         Queue.clips.value = Queue.clips.value.map {
             if (it.phase == Phase.WAITING) it.copy(phase = Phase.FAILED, status = "Cancelled") else it
         }
+        getSharedPreferences("jobs", Context.MODE_PRIVATE).edit().remove("unfinished").commit()
         FFmpegKit.cancel()
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
-        cancelBatch()
+        cancelled = true
+        FFmpegKit.cancel()
+        running = false
+        Queue.busy.value = false
+        Queue.clips.value = Queue.clips.value.map {
+            if (it.phase == Phase.RUNNING) it.copy(phase = Phase.WAITING, status = "Android paused this job.") else it
+        }
         stopSelf()
     }
 
     override fun onDestroy() {
         if (running) {
-            cancelBatch()
+            cancelled = true
+            FFmpegKit.cancel()
             running = false
             lock?.let { if (it.isHeld) it.release() }
             Queue.busy.value = false
             Queue.stopping.value = false
         }
+        lock?.let { if (it.isHeld) it.release() }
         scope.cancel()
         super.onDestroy()
     }

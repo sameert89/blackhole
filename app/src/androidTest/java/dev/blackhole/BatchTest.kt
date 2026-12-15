@@ -17,6 +17,9 @@ import java.io.File
 class BatchTest {
     @Test fun encodeBatch() {
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(
+            ctx.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
+        ctx.getSharedPreferences("config", 0).edit().putBoolean("batteryShown", true).commit()
         val resolver = ctx.contentResolver
         val sample = File(ctx.cacheDir, "source.mp4")
         val session = FFmpegKit.executeWithArguments(arrayOf("-y", "-f", "lavfi", "-i",
@@ -58,6 +61,19 @@ class BatchTest {
                     Queue.enqueue(inputs.takeLast(1), custom, true)
                     it.startForegroundService(Intent(it, EncodeService::class.java))
                 }
+                activity.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+                val manager = ctx.getSystemService(android.app.NotificationManager::class.java)
+                assertTrue(manager.areNotificationsEnabled())
+                runBlocking {
+                    withTimeout(10000) {
+                        while (manager.activeNotifications.none { it.id == 1 }) kotlinx.coroutines.delay(50)
+                    }
+                }
+                val notice = manager.activeNotifications.first { it.id == 1 }.notification
+                assertTrue(notice.flags and android.app.Notification.FLAG_FOREGROUND_SERVICE != 0)
+                assertEquals(100, notice.extras.getInt(android.app.Notification.EXTRA_PROGRESS_MAX))
+                assertNotNull(notice.contentIntent)
+                assertEquals("Cancel queue", notice.actions.first().title.toString())
                 runBlocking { withTimeout(120000) { Queue.busy.first { !it } } }
                 assertEquals(3, Queue.clips.value.size)
                 assertEquals(listOf("Discord", "Discord", "Custom"), Queue.clips.value.map { it.config.preset })

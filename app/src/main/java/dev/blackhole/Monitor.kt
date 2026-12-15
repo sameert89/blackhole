@@ -103,13 +103,7 @@ fun Dashboard(clips: List<Clip>) {
         }
         HorizontalDivider()
         Usage(state)
-        var dismissed by rememberSaveable { mutableStateOf(false) }
-        if (state.saver || state.restricted || (!state.exempt && pending.isNotEmpty() && !dismissed)) {
-            Battery(state)
-            if (!state.saver && !state.restricted) TextButton(onClick = { dismissed = true }) {
-                Text("Dismiss")
-            }
-        }
+
     }
 }
 
@@ -170,13 +164,47 @@ fun Preferences() {
         Panel {
             Title("Background processing")
             Battery(state)
-            if (Build.VERSION.SDK_INT >= 33) {
-                var allowed by remember { mutableStateOf(ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == 0) }
-                val permission = rememberLauncherForActivityResult(RequestPermission()) { allowed = it }
-                if (!allowed) TextButton(onClick = { permission.launch(Manifest.permission.POST_NOTIFICATIONS) }) {
-                    Text("Enable progress notifications")
-                }
-            }
+            TextButton(onClick = {
+                ctx.startActivity(Intent(SystemSettings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(SystemSettings.EXTRA_APP_PACKAGE, ctx.packageName))
+            }) { Text("Open notification settings") }
+        }
+    }
+}
+
+@Composable
+fun StartupPermissions() {
+    val ctx = LocalContext.current
+    val prefs = remember { ctx.getSharedPreferences("config", Context.MODE_PRIVATE) }
+    var permissionDone by rememberSaveable { mutableStateOf(false) }
+    var batteryDone by rememberSaveable { mutableStateOf(prefs.getBoolean("batteryShown", false)) }
+    val request = rememberLauncherForActivityResult(RequestPermission()) {
+        permissionDone = true
+    }
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= 33 && ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != 0 &&
+            !prefs.getBoolean("notificationAsked", false)) {
+            prefs.edit().putBoolean("notificationAsked", true).apply()
+            request.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else permissionDone = true
+    }
+    if (permissionDone && !batteryDone) {
+        val power = ctx.getSystemService(PowerManager::class.java)
+        fun finish() {
+            prefs.edit().putBoolean("batteryShown", true).apply()
+            batteryDone = true
+        }
+        if (!power.isIgnoringBatteryOptimizations(ctx.packageName) ||
+            ctx.getSystemService(ActivityManager::class.java).isBackgroundRestricted) {
+            AlertDialog(onDismissRequest = { finish() },
+                title = { Text("Keep videos processing in the background?") },
+                text = { Text("Android may stop long exports. In App info, open Battery and select Unrestricted or No restrictions. You can change this later in Settings.") },
+                confirmButton = { TextButton(onClick = {
+                    finish()
+                    ctx.startActivity(Intent(SystemSettings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package", ctx.packageName, null)))
+                }) { Text("Open app settings") } },
+                dismissButton = { TextButton(onClick = { finish() }) { Text("Not now") } })
         }
     }
 }

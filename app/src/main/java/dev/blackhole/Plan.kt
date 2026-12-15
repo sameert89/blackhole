@@ -22,7 +22,9 @@ data class Settings(
     val bitrate: String = "",
     val checksum: Boolean = false,
     val fastStart: Boolean = true,
-    val deinterlace: Boolean = false
+    val deinterlace: Boolean = false,
+    val folder: String = "",
+    val pattern: String = "{name}_BH"
 ) {
     fun cap(): Long? = if (limit.isBlank()) null else {
         val mb = limit.toDoubleOrNull()
@@ -82,33 +84,34 @@ fun Settings.plan(src: Source): Plan {
 }
 
 fun Settings.arguments(input: String, output: String, src: Source, p: Plan,
-                       cpu: Boolean, kbps: Int): Array<String> = buildList {
+                       cpu: Boolean, kbps: Int, original: String = input): Array<String> = buildList {
     addAll(listOf("-hide_banner", "-loglevel", "error", "-nostdin", "-y",
-        "-protocol_whitelist", "file,saf,fd,pipe", "-i", input, "-map", "0:V:0",
+        "-protocol_whitelist", "file,saf,fd,pipe", "-i", input))
+    if (!cpu && p.audio > 0) addAll(listOf("-i", original))
+    addAll(listOf("-map", "0:V:0",
         "-map_metadata", "-1", "-map_chapters", "-1"))
-    val filters = buildList {
-        if (deinterlace) add("yadif")
-        if (fps > 0 && fps < src.fps) add("fps=$fps")
-        if (src.width != p.width || src.height != p.height)
-            add("scale=${p.width}:${p.height}:flags=fast_bilinear")
-        add(if (cpu) "format=yuv420p" else "format=nv12")
-    }
-    addAll(listOf("-vf", filters.joinToString(","), "-c:v", when {
-        !cpu -> if (hevc) "hevc_mediacodec" else "h264_mediacodec"
-        hevc -> "libx265"
-        else -> "libx264"
-    }))
     if (cpu) {
+        val filters = buildList {
+            if (deinterlace) add("yadif")
+            if (fps > 0 && fps < src.fps) add("fps=$fps")
+            if (src.width != p.width || src.height != p.height)
+                add("scale=${p.width}:${p.height}:flags=fast_bilinear")
+            add("format=yuv420p")
+        }
+        addAll(listOf("-vf", filters.joinToString(","), "-c:v", if (hevc) "libx265" else "libx264"))
         addAll(listOf("-preset", speed, "-threads", "4"))
         if (tune != "auto") addAll(listOf("-tune", tune))
         if (hevc) addAll(listOf("-x265-params", "pools=4:log-level=error"))
+        if (!p.fixed) addAll(listOf("-crf", crf.toString()))
+        else addAll(listOf("-b:v", "${kbps}k"))
+        if (gop > 0) addAll(listOf("-g", gop.toString()))
+    } else {
+        // The surface encoder has already produced the video track.
+        addAll(listOf("-c:v", "copy"))
     }
-    if (cpu && !p.fixed) addAll(listOf("-crf", crf.toString()))
-    else addAll(listOf("-b:v", "${kbps}k"))
-    if (gop > 0) addAll(listOf("-g", gop.toString()))
     if (hevc) addAll(listOf("-tag:v", "hvc1"))
     if (p.audio == 0) add("-an")
-    else addAll(listOf("-map", "0:a:0?", "-c:a", "aac", "-b:a", "${p.audio}k",
+    else addAll(listOf("-map", if (cpu) "0:a:0?" else "1:a:0?", "-c:a", "aac", "-b:a", "${p.audio}k",
         "-ac", if (mono || p.audio < 64) "1" else "2"))
     if (fastStart) addAll(listOf("-movflags", "+faststart"))
     add(output)
@@ -133,4 +136,31 @@ fun finishSeconds(active: List<Double>, waiting: List<Double>, slots: Int): Doub
         lanes[index] += time
     }
     return lanes.maxOrNull() ?: 0.0
+}
+
+fun similarFrame(first: IntArray, second: IntArray): Boolean {
+    if (first.isEmpty() || first.size != second.size) return false
+    var error = 0L
+    var row = 0
+    val width = if (first.size == 576) 24 else first.size
+    for (i in first.indices) {
+        for (shift in 0..16 step 8) {
+            row += abs(((first[i] shr shift) and 255) - ((second[i] shr shift) and 255))
+        }
+        if ((i + 1) % width == 0) {
+            if (row > 3 * width * 85) return false
+            error += row
+            row = 0
+        }
+    }
+    return error < 3L * first.size * 38
+}
+
+fun Settings.filename(original: String): String {
+    val base = pattern.trim().removeSuffix(".mp4").ifBlank { "{name}_BH" }
+        .replace("{preset}", preset).replace("{codec}", if (hevc) "HEVC" else "AVC")
+        .replace("{name}", original.substringBeforeLast('.'))
+        .map { if (it.code < 32 || it in "/\\:*?\"<>|") '_' else it }.joinToString("")
+        .trim(' ', '.').take(60).ifBlank { "Video" }
+    return "$base.mp4"
 }

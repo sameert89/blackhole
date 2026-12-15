@@ -36,7 +36,7 @@ class PlanTest {
     @Test fun hardwareAndFallbackUseMatchingCodecs() {
         val config = Settings(hevc = true)
         val p = config.plan(src)
-        assertTrue("hevc_mediacodec" in config.arguments("input", "out", src, p, false, p.rate))
+        assertTrue("copy" in config.arguments("input", "out", src, p, false, p.rate))
         assertTrue("libx265" in config.arguments("input", "out", src, p, true, p.rate))
     }
 
@@ -49,5 +49,18 @@ class PlanTest {
     @Test fun parallelFinishUsesTheFirstFreeSlot() {
         assertEquals(55.0, finishSeconds(listOf(10.0, 40.0), listOf(30.0, 15.0), 2), .001)
         assertEquals(85.0, finishSeconds(listOf(10.0, 40.0), listOf(30.0, 15.0), 1), .001)
+    }
+
+    @Test fun greenBandFailsPictureCheck() {
+        val frame = IntArray(576) { 0x888888 }
+        val damaged = frame.copyOf()
+        damaged.fill(0x00ff00, 480)
+        assertFalse(similarFrame(frame, damaged))
+        assertTrue(similarFrame(frame, IntArray(576) { 0x858585 }))
+    }
+
+    @Test fun customFilenameStaysInsideFolder() {
+        assertEquals("Trip_HEVC.mp4", Settings(hevc = true, pattern = "{name}_{codec}").filename("Trip.mov"))
+        assertFalse(Settings(pattern = "../{name}").filename("Test").contains('/'))
     }
 }

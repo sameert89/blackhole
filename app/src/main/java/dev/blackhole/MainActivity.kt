@@ -38,7 +38,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        Queue.parallel.value = getSharedPreferences("config", MODE_PRIVATE).getInt("jobs", Queue.parallel.value)
+        Recovery.restore(this)
+        val prefs = getSharedPreferences("config", MODE_PRIVATE)
+        Queue.settings.update { it.copy(folder = prefs.getString("folder", "").orEmpty(),
+            pattern = prefs.getString("pattern", "{name}_BH").orEmpty()) }
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(
                 background = ink, surface = ink, primary = accent, onPrimary = ink,
@@ -54,7 +57,7 @@ private val importer = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 @Composable
 private fun Home() {
     val ctx = LocalContext.current
-    var tab by rememberSaveable { mutableIntStateOf(if (Queue.busy.value) 1 else 0) }
+    var tab by rememberSaveable { mutableIntStateOf(if (Queue.busy.value || Queue.clips.value.any { it.active }) 1 else 0) }
     val draft by Queue.draft.collectAsState()
     val clips by Queue.clips.collectAsState()
     val busy by Queue.busy.collectAsState()
@@ -89,7 +92,14 @@ private fun Home() {
     fun launch(items: List<Clip>, settings: Settings, replace: Boolean): Boolean {
         if (Queue.stopping.value) return false
         val wasBusy = Queue.busy.value
+        items.forEach { clip ->
+            runCatching {
+                ctx.contentResolver.takePersistableUriPermission(clip.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                if (replace) ctx.contentResolver.takePersistableUriPermission(clip.uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            }
+        }
         Queue.enqueue(items, settings, replace)
+        Recovery.save(ctx)
         Queue.busy.value = true
         return try {
             ctx.startForegroundService(Intent(ctx, EncodeService::class.java))
@@ -98,6 +108,7 @@ private fun Home() {
         } catch (e: Exception) {
             Queue.busy.value = wasBusy
             Queue.clips.update { list -> list.filterNot { job -> job.phase == Phase.WAITING && items.any { it.uri == job.uri } } }
+            Recovery.save(ctx)
             Toast.makeText(ctx, "Android could not start compression. Check background permissions.", Toast.LENGTH_LONG).show()
             false
         }
@@ -181,15 +192,10 @@ private fun Home() {
                             }
                         }
                     }
-                    item { Controls(config) { Queue.settings.value = it } }
-                    item {
-                        Panel {
-                            Title("Save location")
-                            toggle("Replace originals", overwrite) { overwrite = it }
-                            Hint(if (overwrite) "Blackhole can replace writable MP4 files. Other videos will be saved as copies."
-                                else "Blackhole saves new files in Movies/Blackhole and keeps your originals.")
-                        }
-                    }
+                    item { Controls(config) {
+                        Queue.settings.value = it.copy(folder = config.folder, pattern = config.pattern)
+                    } }
+                    item { Output(config, draft.firstOrNull()?.name ?: "Holiday.mp4", overwrite) { overwrite = it } }
                 }
                 1 -> LazyColumn(state = queueScroll, contentPadding = PaddingValues(18.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -200,6 +206,9 @@ private fun Home() {
                         }
                     }
                     item { Dashboard(clips) }
+                    if (!busy && count > 0) item {
+                        Button(onClick = { launch(emptyList(), config, false) }) { Text("Resume queue") }
+                    }
                     if (clips.isEmpty()) item { Hint("Your queue is empty. Choose videos on the Compress tab.") }
                     item {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -218,6 +227,7 @@ private fun Home() {
                     } }, key = { it.uri.toString() }) { job ->
                         VideoCard(job, job.config, { preview = it }, {
                             Queue.clips.update { list -> list.filterNot { it.uri == job.uri && it.phase != Phase.RUNNING } }
+                            Recovery.save(ctx)
                         }, retry = {
                             if (!job.overwrite) launch(listOf(job), job.config, false)
                             else {
@@ -231,6 +241,7 @@ private fun Home() {
             }
         }
     }
+    StartupPermissions()
     preview?.let { uri -> Player(uri) { preview = null } }
     if (confirm) Confirmation("Replace original videos?",
         "Blackhole will overwrite writable MP4 files in this selection. This cannot be undone. A temporary backup requires extra storage. Other files will be saved as copies.",
