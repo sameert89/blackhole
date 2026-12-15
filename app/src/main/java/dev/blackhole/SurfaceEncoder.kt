@@ -57,7 +57,7 @@ suspend fun Context.surfaceEncode(clip: Clip, plan: Plan, rate: Int, target: Fil
 }
 
 // Container metadata alone cannot detect torn rows, shifted planes or green frames.
-fun Context.picturesMatch(clip: Clip, target: File): Boolean {
+private fun Context.platformMatch(clip: Clip, target: File): Boolean {
     val src = requireNotNull(clip.source)
     return runCatching {
         fun frames(original: Boolean): List<IntArray> {
@@ -79,4 +79,39 @@ fun Context.picturesMatch(clip: Clip, target: File): Boolean {
         }
         frames(true).zip(frames(false)).all { (a, b) -> similarFrame(a, b) }
     }.getOrDefault(false)
+}
+
+// Use an independent decoder if the platform cannot produce comparable thumbnails.
+// Area averaging avoids single-pixel aliasing after downscaling.
+fun Context.picturesMatch(clip: Clip, target: File): Boolean {
+    if (platformMatch(clip, target)) return true
+    val raw = File.createTempFile("sample-", ".rgb", cacheDir)
+    val src = requireNotNull(clip.source)
+    try {
+        fun sample(input: String, time: Double): IntArray {
+            val result = com.arthenica.ffmpegkit.FFmpegKit.executeWithArguments(arrayOf(
+                "-hide_banner", "-loglevel", "error", "-nostdin", "-y",
+                "-protocol_whitelist", "file,saf,fd,pipe", "-ss", time.toString(),
+                "-threads", "2", "-i", input, "-map", "0:V:0", "-frames:v", "1",
+                "-vf", "scale=24:24:flags=area,format=rgb24", "-threads", "1",
+                "-f", "rawvideo", raw.path))
+            check(com.arthenica.ffmpegkit.ReturnCode.isSuccess(result.returnCode))
+            val data = raw.readBytes()
+            check(data.size == 24 * 24 * 3)
+            fun byte(i: Int) = data[i].toInt() and 255
+            return IntArray(24 * 24) {
+                val i = it * 3
+                (byte(i) shl 16) or (byte(i + 1) shl 8) or byte(i + 2)
+            }
+        }
+        return listOf(.12, .48, .83).all {
+            val time = src.seconds * it
+            val path = com.arthenica.ffmpegkit.FFmpegKitConfig.getSafParameterForRead(this, clip.uri)
+            similarFrame(sample(path, time), sample(target.path, time))
+        }
+    } catch (_: Exception) {
+        return false
+    } finally {
+        raw.delete()
+    }
 }

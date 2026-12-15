@@ -210,7 +210,7 @@ class EncodeService : Service() {
                     cpu = true
                     continue
                 }
-                if ((!cpu || clip.overwrite) && !picturesMatch(clip, temp)) {
+                if (!picturesMatch(clip, temp)) {
                     if (cpu) error("The picture check failed. Blackhole kept the original.")
                     cpu = true
                     continue
