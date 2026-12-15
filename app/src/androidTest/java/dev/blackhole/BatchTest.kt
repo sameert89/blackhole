@@ -26,14 +26,19 @@ class BatchTest {
         val inputs = (1..2).map { index ->
             val uri = checkNotNull(resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
                 ContentValues().apply {
-                    put(MediaStore.Video.Media.DISPLAY_NAME, "Sample $index.mp4")
+                    put(MediaStore.Video.Media.IS_PENDING, 1)
+                    put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/BlackholeTest")
+                    put(MediaStore.Video.Media.DISPLAY_NAME, "Sample_${System.nanoTime()}_$index.mp4")
                     put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
                 }))
             resolver.openOutputStream(uri)!!.use { out -> sample.inputStream().use { it.copyTo(out) } }
+            check(resolver.update(uri, ContentValues().apply {
+                put(MediaStore.Video.Media.IS_PENDING, 0)
+            }, null, null) == 1)
             ctx.inspect(uri)
         }
         try {
-            assertTrue(inputs.all { it.source?.audio == true })
+            assertTrue(inputs.toString(), inputs.all { it.source?.audio == true })
             Queue.clips.value = inputs
             Queue.settings.value = presets.getValue("Discord").copy(limit = "0.20", checksum = true)
             ActivityScenario.launch(MainActivity::class.java).use { activity ->
@@ -54,7 +59,13 @@ class BatchTest {
             }
         } finally {
             Queue.clips.value.mapNotNull { it.output }.plus(inputs.map { it.uri })
-                .forEach { resolver.delete(it, null, null) }
+                .forEach { uri ->
+                    try {
+                        resolver.delete(uri, null, null)
+                    } catch (e: SecurityException) {
+                        android.util.Log.w("BatchTest", "Media row unavailable during cleanup", e)
+                    }
+                }
             sample.delete()
         }
     }

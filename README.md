@@ -4,7 +4,7 @@ A local batch video compressor for Android 10–16 (ARM64 and x86-64). Built wit
 
 ## Install
 
-Open [Android APK builds](https://github.com/sameert89/blackhole/actions/workflows/android.yml), choose a successful run from run 5 onwards, and download **Blackhole-debug** while signed in. Extract the archive and open **Blackhole.apk**. CI uses ephemeral debug keys. Android may require uninstalling an earlier debug build before installing another.
+Open [Android APK builds](https://github.com/sameert89/blackhole/actions/workflows/android.yml), choose a successful run from run 6 onwards, and download **Blackhole-debug** while signed in. Extract the archive and open **Blackhole.apk**. CI uses ephemeral debug keys. Android may require uninstalling an earlier debug build before installing another.
 
 ## Compress a batch
 
