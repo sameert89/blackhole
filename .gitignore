@@ -7,3 +7,4 @@ local.properties
 *.keystore
 *.apk
 app/src/androidTest/assets/bunny/
+app/src/androidTest/assets/test-share-password

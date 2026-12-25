@@ -33,7 +33,16 @@ fun VideoCard(clip: Clip, config: Settings, preview: (Uri) -> Unit, remove: () -
     val uri = clip.output ?: clip.uri
     val image by produceState<ImageBitmap?>(null, uri, clip.output) {
         value = withContext(Dispatchers.IO) {
-            runCatching { ctx.contentResolver.loadThumbnail(uri, Size(288, 216), null).asImageBitmap() }.getOrNull()
+            runCatching {
+                if (uri.network) {
+                    val reader = android.media.MediaMetadataRetriever()
+                    try {
+                        reader.setDataSource(ctx, uri)
+                        reader.getScaledFrameAtTime(0, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                            288, 216)?.asImageBitmap()
+                    } finally { reader.release() }
+                } else ctx.contentResolver.loadThumbnail(uri, Size(288, 216), null).asImageBitmap()
+            }.getOrNull()
         }
     }
     Panel {
@@ -55,8 +64,9 @@ fun VideoCard(clip: Clip, config: Settings, preview: (Uri) -> Unit, remove: () -
                 Icon(Icons.Rounded.Close, "Remove from list")
             }
         }
+        if (clip.uri.network) Hint("SMB · " + clip.uri.remote().path.replace('\\', '/'))
         if (clip.phase != Phase.DRAFT && clip.phase != Phase.SKIPPED) Hint("${config.preset} · " +
-            (if (clip.overwrite) "Replace where possible" else config.folderLabel()))
+            (if (clip.overwrite) "Replace where possible" else if (clip.uri.network && config.besideSource) "SMB source folder" else config.folderLabel()))
         if (clip.active || clip.phase == Phase.DRAFT) clip.source?.let { src ->
             if (config.skipInput(src)) {
                 Text("Will skip · Estimated size ${bytes(config.estimate(src))}", color = warning)

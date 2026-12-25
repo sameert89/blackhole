@@ -17,12 +17,12 @@ fun Settings.folderLabel() = if (folder.isBlank()) "Movies/Blackhole" else
     DocumentsContract.getTreeDocumentId(Uri.parse(folder)).substringAfter(':')
 
 @Composable
-fun Output(config: Settings, example: String, replace: Boolean, set: (Boolean) -> Unit) {
+fun Output(config: Settings, example: String, replace: Boolean, network: Boolean, local: Boolean, set: (Boolean) -> Unit) {
     val ctx = LocalContext.current
     fun change(value: Settings) {
         Queue.settings.value = value
         ctx.getSharedPreferences("config", Context.MODE_PRIVATE).edit()
-            .putString("folder", value.folder).putString("pattern", value.pattern).apply()
+            .putBoolean("besideSource", value.besideSource).putString("folder", value.folder).putString("pattern", value.pattern).apply()
     }
     val choose = rememberLauncherForActivityResult(OpenDocumentTree()) { uri ->
         if (uri != null) {
@@ -40,6 +40,15 @@ fun Output(config: Settings, example: String, replace: Boolean, set: (Boolean) -
         toggle("Replace originals", replace, set)
         if (replace) Hint("Blackhole replaces writable MP4 files. Other files use the copy settings below.")
         else Hint("Blackhole saves a new MP4 and keeps your original.")
+        if (network) {
+            if (replace) Hint("For SMB videos, Blackhole writes to the original network folder. The share must allow uploads and renames.")
+            else {
+                toggle("Save SMB copies beside originals", config.besideSource) { change(config.copy(besideSource = it)) }
+                Hint(if (config.besideSource) "Each SMB copy goes back to its source folder."
+                    else "Blackhole saves SMB copies to the folder below. Use this for read-only shares.")
+            }
+        }
+        if (local || !network || (!replace && !config.besideSource)) {
         Text(config.folderLabel())
         Row {
             FilledTonalButton(onClick = { choose.launch(config.folder.takeIf { it.isNotEmpty() }?.let(Uri::parse)) }) {
@@ -48,6 +57,7 @@ fun Output(config: Settings, example: String, replace: Boolean, set: (Boolean) -
             if (config.folder.isNotBlank()) TextButton(onClick = { change(config.copy(folder = "")) }) {
                 Text("Use default")
             }
+        }
         }
         OutlinedTextField(config.pattern, { change(config.copy(pattern = it.take(90))) },
             label = { Text("Filename pattern") }, modifier = Modifier.fillMaxWidth(), singleLine = true)

@@ -25,7 +25,8 @@ data class Settings(
     val deinterlace: Boolean = false,
     val folder: String = "",
     val pattern: String = "{name}_BH",
-    val smallerOnly: Boolean = true
+    val smallerOnly: Boolean = true,
+    val besideSource: Boolean = true
 ) {
     fun cap(): Long? = if (limit.isBlank()) null else {
         val mb = limit.toDoubleOrNull()

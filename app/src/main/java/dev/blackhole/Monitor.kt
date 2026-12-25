@@ -59,7 +59,7 @@ private fun readings(): Reading {
 
 private fun Clip.speed(now: Long): Double? {
     val elapsed = (now - started) / 1000.0
-    if (phase != Phase.RUNNING || progress < 1 || elapsed < 1.0 || progress >= 99) return null
+    if (phase != Phase.RUNNING || started == 0L || progress < 1 || elapsed < 1.0 || progress >= 99) return null
     return (source?.seconds ?: return null) * progress / 100 / elapsed
 }
 

@@ -254,7 +254,23 @@ class EncodeService : Service() {
             }
             Queue.replace(clip.copy(status = "Saving…", progress = 99))
             val crc = if (config.checksum) CRC32() else null
-            val saved = if (clip.overwrite) replaceOrCopy(clip, temp, crc)
+            val saved = if (clip.uri.network && (config.besideSource || clip.overwrite)) {
+                try {
+                    NetworkDisk(Shares.get(this, clip.uri.remote().id)).use { disk ->
+                        var previous = -1
+                        disk.save(clip, temp, crc, ::checkActive) { percent ->
+                            if (percent != previous) {
+                                previous = percent
+                                Queue.replace(clip.copy(status = if (percent < 50) "Uploading to SMB" else "Verifying SMB copy",
+                                    progress = percent, started = 0))
+                            }
+                        }
+                    }
+                } catch (e: Exception) {
+                    checkActive()
+                    error("Blackhole could not confirm the SMB save. Check the share, connection and write access before trying again.")
+                }
+            } else if (clip.overwrite) replaceOrCopy(clip, temp, crc)
                 else Saved(publish(clip, temp, crc), "")
             val result = saved.uri
             val saving = if (src.bytes > 0) {

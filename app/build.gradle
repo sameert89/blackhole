@@ -11,10 +11,11 @@ android {
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         minSdk 29
         targetSdk 36
-        versionCode 5
-        versionName '1.4'
+        versionCode 6
+        versionName '1.5'
         ndk { abiFilters 'arm64-v8a', 'x86_64' }
     }
+    packaging { resources { excludes += ['META-INF/versions/*/OSGI-INF/MANIFEST.MF', 'META-INF/DEPENDENCIES'] } }
     buildFeatures { compose true }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -23,6 +24,7 @@ android {
     kotlinOptions { jvmTarget = '17' }
 }
 dependencies {
+    implementation 'com.hierynomus:smbj:0.15.0'
     implementation platform('androidx.compose:compose-bom:2025.05.01')
     implementation 'androidx.compose.material3:material3'
     implementation 'androidx.compose.material:material-icons-extended'

@@ -40,7 +40,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         Recovery.restore(this)
         val prefs = getSharedPreferences("config", MODE_PRIVATE)
-        Queue.settings.update { it.copy(smallerOnly = prefs.getBoolean("smallerOnly", true),
+        Queue.settings.update { it.copy(besideSource = prefs.getBoolean("besideSource", true), smallerOnly = prefs.getBoolean("smallerOnly", true),
             folder = prefs.getString("folder", "").orEmpty(),
             pattern = prefs.getString("pattern", "{name}_BH").orEmpty()) }
         setContent {
@@ -69,7 +69,8 @@ private fun Home() {
     var cancel by remember { mutableStateOf(false) }
     var expanded by rememberSaveable { mutableStateOf(false) }
     var preview by remember { mutableStateOf<Uri?>(null) }
-    val pick = rememberLauncherForActivityResult(OpenMultipleDocuments()) { files ->
+    var networkOpen by remember { mutableStateOf(false) }
+    fun selectVideos(files: List<Uri>) {
         val app = ctx.applicationContext
         val fresh = files.distinct().filter { uri ->
             Queue.draft.value.none { it.uri == uri } && Queue.clips.value.none { it.uri == uri && it.active }
@@ -85,6 +86,7 @@ private fun Home() {
             }
         }
     }
+    val pick = rememberLauncherForActivityResult(OpenMultipleDocuments()) { selectVideos(it) }
     val add: () -> Unit = { pick.launch(arrayOf("video/*")) }
     val count = clips.count { it.active }
     val excluded = draft.count { it.source?.let(config::skipInput) == true }
@@ -100,7 +102,7 @@ private fun Home() {
         if (Queue.stopping.value) return false
         val wasBusy = Queue.busy.value
         items.forEach { clip ->
-            if (clip.source?.let(settings::skipInput) == true) return@forEach
+            if (clip.uri.network || clip.source?.let(settings::skipInput) == true) return@forEach
             runCatching {
                 ctx.contentResolver.takePersistableUriPermission(clip.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 if (replace) ctx.contentResolver.takePersistableUriPermission(clip.uri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
@@ -168,6 +170,13 @@ private fun Home() {
                             if (draft.isNotEmpty()) FilledTonalButton(onClick = add) { Text("Add videos") }
                         }
                     }
+                    item {
+                        OutlinedButton(onClick = { networkOpen = true }, modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Rounded.Dns, null)
+                            Spacer(Modifier.width(10.dp))
+                            Text("Browse SMB shares")
+                        }
+                    }
                     if (draft.isEmpty()) item {
                         Surface(onClick = add, color = Color(0xFF152B28), shape = RoundedCornerShape(24.dp),
                             border = BorderStroke(1.dp, Color(0xFF31564C))) {
@@ -205,9 +214,9 @@ private fun Home() {
                     }
                     item { Controls(config) {
                         Queue.settings.value = it.copy(folder = config.folder, pattern = config.pattern,
-                            smallerOnly = config.smallerOnly)
+                            smallerOnly = config.smallerOnly, besideSource = config.besideSource)
                     } }
-                    item { Output(config, draft.firstOrNull()?.name ?: "Holiday.mp4", overwrite) { overwrite = it } }
+                    item { Output(config, draft.firstOrNull()?.name ?: "Holiday.mp4", overwrite, draft.any { it.uri.network }, draft.any { !it.uri.network }) { overwrite = it } }
                 }
                 1 -> LazyColumn(state = queueScroll, contentPadding = PaddingValues(18.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -253,10 +262,14 @@ private fun Home() {
             }
         }
     }
+    if (networkOpen) NetworkBrowser({ networkOpen = false }) {
+        networkOpen = false
+        selectVideos(it)
+    }
     StartupPermissions()
     preview?.let { uri -> Player(uri) { preview = null } }
     if (confirm) Confirmation("Replace original videos?",
-        "Blackhole will overwrite writable MP4 files in this selection. This cannot be undone. A temporary backup requires extra storage. Other files will be saved as copies.",
+        "Blackhole will overwrite writable MP4 files in this selection. This cannot be undone. SMB replacements use a verified upload and server rename without keeping a backup. Local backups require extra space. Other formats are saved as copies.",
         "Replace originals", { confirm = false }, ::submit)
     if (cancel) Confirmation("Cancel the queue?", "Blackhole will stop active and waiting jobs. Files already saved will remain on your device.",
         "Cancel queue", { cancel = false }) {
