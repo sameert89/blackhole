@@ -80,7 +80,7 @@ class NetworkProvider : ContentProvider() {
             ctx.getSystemService(StorageManager::class.java).openProxyFileDescriptor(
                 ParcelFileDescriptor.MODE_READ_ONLY, callback, Handler(thread.looper))
         } catch (e: Exception) {
-                    android.util.Log.w("BlackholeSMB", "Read failed: ${e.javaClass.simpleName}")
+            android.util.Log.w("BlackholeSMB", "Read failed: ${e.javaClass.simpleName}")
             thread.quitSafely()
             throw e
         }

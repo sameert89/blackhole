@@ -94,11 +94,17 @@ fun Uri.remote(): RemotePath {
 
 class NetworkDisk(val server: Server) : Closeable {
     private val client = SMBClient(SmbConfig.builder().withSigningRequired(true)
+        .apply {
+            if (server.encrypted) withDialects(SMB2Dialect.SMB_3_1_1, SMB2Dialect.SMB_3_0_2, SMB2Dialect.SMB_3_0)
+        }
         .withEncryptData(server.encrypted).withTimeout(30, TimeUnit.SECONDS)
         .withSoTimeout(45, TimeUnit.SECONDS).build())
     private val disk: DiskShare by lazy {
         val auth = AuthenticationContext(server.user, server.password.toCharArray(), server.domain)
-        client.connect(server.host, server.port).authenticate(auth).connectShare(server.share) as DiskShare
+        val session = client.connect(server.host, server.port).authenticate(auth)
+        check(!session.isGuest) { "Guest connections are disabled." }
+        check(!server.encrypted || session.shouldEncryptData()) { "The server did not negotiate SMB 3 encryption." }
+        session.connectShare(server.share) as DiskShare
     }
     override fun close() = client.close()
 
@@ -148,7 +154,7 @@ class NetworkDisk(val server: Server) : Closeable {
         }
         active()
         val upload = disk.openFile(temp, setOf(AccessMask.GENERIC_READ, AccessMask.GENERIC_WRITE,
-            AccessMask.DELETE), null, SMB2ShareAccess.ALL, SMB2CreateDisposition.FILE_CREATE, null)
+            AccessMask.DELETE), null, setOf(SMB2ShareAccess.FILE_SHARE_READ), SMB2CreateDisposition.FILE_CREATE, null)
         var committing = false
         upload.use { handle ->
             try {

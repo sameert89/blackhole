@@ -33,6 +33,10 @@ class NetworkTest {
         val scratch = File(ctx.cacheDir, "disconnect.mp4")
         try {
             assertTrue(NetworkDisk(server).use { it.list("").any { row -> row.name == folder && row.folder } })
+            val secure = Server(host = server.host, port = server.port, share = server.share,
+                user = server.user, password = password, domain = "", encrypted = true)
+            assertTrue(NetworkDisk(secure).use { it.list(folder).any { row -> row.name == "Test film.mp4" } })
+            Log.i("BlackholeTest", "SMB 3 encrypted listing passed")
             val input = find("Test film.mp4")
             assertArrayEquals(sample, read(input))
             val clip = ctx.inspect(input)
