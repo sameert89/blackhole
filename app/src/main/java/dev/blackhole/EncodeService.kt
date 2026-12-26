@@ -268,6 +268,7 @@ class EncodeService : Service() {
                     }
                 } catch (e: Exception) {
                     checkActive()
+                    android.util.Log.w("BlackholeSMB", "Write failed: ${e.javaClass.simpleName}")
                     error("Blackhole could not confirm the SMB save. Check the share, connection and write access before trying again.")
                 }
             } else if (clip.overwrite) replaceOrCopy(clip, temp, crc)

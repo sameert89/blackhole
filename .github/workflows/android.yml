@@ -39,7 +39,7 @@ jobs:
           ram-size: 3072M
           disable-animations: true
           script: |
-            gradle :app:connectedDebugAndroidTest || (adb logcat -d -s BlackholeTest:I BlackholeCodec:W AndroidRuntime:E && exit 1)
+            gradle :app:connectedDebugAndroidTest || (adb logcat -d -s BlackholeTest:I BlackholeCodec:W AndroidRuntime:E BlackholeSMB:W && exit 1)
             adb logcat -d -s BlackholeTest:I BlackholeCodec:W
       - name: Show test failures
         if: failure()
