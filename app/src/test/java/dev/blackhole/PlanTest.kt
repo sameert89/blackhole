@@ -64,6 +64,14 @@ class PlanTest {
         assertFalse(Settings(pattern = "../{name}").filename("Test").contains('/'))
     }
 
+    @Test fun filenamePatternPreservesLongNamesAndUnicode() {
+        val original = "A long video title with a lot of detail and extra words beyond sixty characters 漢字 🚀.mkv"
+        assertEquals(original.removeSuffix(".mkv") + ".mp4", Settings(pattern = "{name}").filename(original))
+        val longPattern = "x".repeat(100) + "_{name}_{codec}"
+        assertEquals("x".repeat(100) + "_Trip_AVC.mp4", Settings(pattern = longPattern).filename("Trip.mov"))
+        assertEquals("No extension.mp4", Settings(pattern = "{name}").filename("No extension"))
+    }
+
     @Test fun mixedPortraitBatchSkipsOnlyTheFileThatWouldGrow() {
         val config = Settings(shortEdge = 720, hevc = true, fps = 30, bitrate = "1000", audio = 64)
         val reel = Source(480, 854, 60.0, 30, true, 4500000)

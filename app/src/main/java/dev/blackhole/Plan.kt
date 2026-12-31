@@ -171,6 +171,6 @@ fun Settings.filename(original: String): String {
         .replace("{preset}", preset).replace("{codec}", if (hevc) "HEVC" else "AVC")
         .replace("{name}", original.substringBeforeLast('.'))
         .map { if (it.code < 32 || it in "/\\:*?\"<>|") '_' else it }.joinToString("")
-        .trim(' ', '.').take(60).ifBlank { "Video" }
+        .trim(' ', '.').ifBlank { "Video" }
     return "$base.mp4"
 }

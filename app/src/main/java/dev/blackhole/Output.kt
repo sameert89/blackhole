@@ -59,7 +59,7 @@ fun Output(config: Settings, example: String, replace: Boolean, network: Boolean
             }
         }
         }
-        OutlinedTextField(config.pattern, { change(config.copy(pattern = it.take(90))) },
+        OutlinedTextField(config.pattern, { change(config.copy(pattern = it)) },
             label = { Text("Filename pattern") }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         Hint("Use {name}, {preset} or {codec}. Android adds a number if a name is taken.")
         Text(config.filename(example), color = accent)
