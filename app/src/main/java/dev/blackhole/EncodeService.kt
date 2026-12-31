@@ -18,6 +18,7 @@ class EncodeService : Service() {
     private val manager by lazy { getSystemService(NotificationManager::class.java) }
     @Volatile private var cancelled = false
     private var workers = 0
+    private val hardwareGate = HardwareGate()
     private lateinit var scheduler: DeviceScheduler
     private var lock: PowerManager.WakeLock? = null
     @Volatile private var running = false
@@ -174,17 +175,31 @@ class EncodeService : Service() {
 
                 val start = SystemClock.elapsedRealtime()
                 if (!cpu) {
-                    surface.delete()
-                    val success = try {
-                        surfaceEncode(clip, plan, rate, surface, ::checkActive) { percent ->
-                            Queue.replace(clip.copy(status = stage, progress = percent, started = start))
+                    suspend fun attempt(): Boolean {
+                        surface.delete()
+                        return try {
+                            surfaceEncode(clip, plan, rate, surface, ::checkActive) { percent ->
+                                Queue.replace(clip.copy(status = stage, progress = percent, started = start))
+                            }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            checkActive()
+                            android.util.Log.w("BlackholeCodec", "Surface unavailable", e)
+                            false
                         }
-                    } catch (e: Exception) {
+                    }
+                    var success = hardwareGate.shared(::checkActive) { attempt() }
+                    if (!success) {
                         checkActive()
-                        android.util.Log.w("BlackholeCodec", "Surface unavailable: ${e.javaClass.simpleName}")
-                        false
+                        Queue.replace(clip.copy(status = "Waiting to retry hardware encoder", progress = 0))
+                        success = hardwareGate.alone(::checkActive) {
+                            Queue.replace(clip.copy(status = "Retrying MediaCodec", progress = 0))
+                            attempt()
+                        }
                     }
                     if (!success) {
+                        android.util.Log.w("BlackholeCodec", "Hardware retry failed; using software")
                         cpu = true
                         continue
                     }

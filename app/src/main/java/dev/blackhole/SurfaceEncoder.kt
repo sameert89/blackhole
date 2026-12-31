@@ -39,7 +39,7 @@ suspend fun Context.surfaceEncode(clip: Clip, plan: Plan, rate: Int, target: Fil
                 done.complete(true)
             }
             override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
-                android.util.Log.w("BlackholeCodec", "Surface export failed: ${exportException.errorCodeName} ${exportException.cause?.javaClass?.simpleName}")
+                android.util.Log.w("BlackholeCodec", "Surface export failed: ${exportException.errorCodeName}", exportException)
                 done.complete(false)
             }
         }).build()
