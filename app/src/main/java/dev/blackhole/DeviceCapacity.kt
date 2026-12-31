@@ -43,7 +43,15 @@ class DeviceScheduler(ctx: Context) {
         val pixels = jobs.maxOfOrNull { (it.source?.width ?: 0).toLong() * (it.source?.height ?: 0) } ?: 0L
         val perJob = 96L * 1024 * 1024 + pixels * 48
         val headroom = (memory.availMem - memory.threshold).coerceAtLeast(0)
-        val capacity = minOf(memory.totalMem / 2 / perJob, workers + headroom / 2 / perJob)
+        val runtime = Runtime.getRuntime()
+        val heapUsed = runtime.totalMemory() - runtime.freeMemory()
+        val heapHeadroom = (runtime.maxMemory() - heapUsed).coerceAtLeast(0)
+        // Physical RAM and the app's managed heap have separate limits. Leave a
+        // reserve for the UI and account for each additional codec pipeline.
+        val heapReserve = 48L * 1024 * 1024
+        val heapPerJob = 48L * 1024 * 1024
+        val heapSlots = workers + ((heapHeadroom - heapReserve).coerceAtLeast(0) / heapPerJob)
+        val capacity = minOf(memory.totalMem / 2 / perJob, workers + headroom / 2 / perJob, heapSlots)
             .coerceAtLeast(1L).toInt()
         return controller.allocate(
             Queue.auto.value, Queue.targetCpu.value, Queue.parallel.value.coerceIn(1, deviceCapacity.maximum),

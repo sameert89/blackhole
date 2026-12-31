@@ -39,6 +39,20 @@ class NetworkTest {
             Log.i("BlackholeTest", "SMB 3 encrypted listing passed")
             val input = find("Test film.mp4")
             assertArrayEquals(sample, read(input))
+            // Exercise a single read that starts inside the cached window and
+            // crosses its end, followed by a seek back into the file.
+            val boundary = find("Boundary.mp4")
+            ctx.contentResolver.openFileDescriptor(boundary, "r")!!.use { descriptor ->
+                val first = ByteArray(32)
+                assertEquals(first.size, android.system.Os.pread(descriptor.fileDescriptor, first, 0, first.size, 0))
+                val crossed = ByteArray(128)
+                val offset = 256 * 1024 - 64
+                assertEquals(crossed.size, android.system.Os.pread(descriptor.fileDescriptor, crossed, 0, crossed.size, offset.toLong()))
+                assertArrayEquals(ByteArray(crossed.size), crossed)
+                val back = ByteArray(64)
+                assertEquals(back.size, android.system.Os.pread(descriptor.fileDescriptor, back, 0, back.size, 17))
+                assertArrayEquals(ByteArray(back.size), back)
+            }
             val clip = ctx.inspect(input)
             assertEquals(640, clip.source?.width)
             assertEquals("Test film.mp4", clip.name)

@@ -12,9 +12,13 @@ class ParallelTest {
         waiting, saver, hot, low, memory).slots
 
     @Test fun threeJobsAtThirtyPercentCanScalePastThree() {
-        assertEquals(3, tick())
-        assertEquals(3, tick(cpu = null))
-        assertEquals(4, tick())
+        assertEquals(1, tick(active = 1))
+        assertEquals(1, tick(cpu = null, active = 1))
+        assertEquals(2, tick(active = 1))
+        assertEquals(2, tick(active = 2))
+        assertEquals(3, tick(active = 2))
+        assertEquals(3, tick(active = 3))
+        assertEquals(4, tick(active = 3))
         for (n in 4..7) {
             assertEquals(n, tick(active = n))
             assertEquals(n + 1, tick(active = n))
@@ -24,8 +28,10 @@ class ParallelTest {
     }
 
     @Test fun targetCeilingAndIdleQueueAreRespected() {
-        repeat(10) { assertEquals(3, tick(waiting = false)) }
-        repeat(10) { assertEquals(3, tick(limit = 3)) }
+        repeat(10) { assertEquals(1, tick(active = 1, waiting = false)) }
+        repeat(4) { tick(active = 1, limit = 3) }
+        assertEquals(2, tick(active = 2, limit = 3))
+        assertEquals(3, tick(active = 2, limit = 3))
         assertEquals(2, tick(cpu = 60, target = 50))
         assertEquals(1, tick(cpu = 96, active = 2))
         assertEquals(1, tick(cpu = 96, active = 1))
