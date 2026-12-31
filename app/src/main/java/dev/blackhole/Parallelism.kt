@@ -15,7 +15,7 @@ fun cpuPercent(processMs: Long, elapsedMs: Long, cores: Int): Int =
 // Only periodic samples can increase concurrency. Completion callbacks still
 // recheck the user's ceiling and system pressure before refilling a slot.
 class ParallelController {
-    private var desired = 3
+    private var desired = 1
     private var lowSamples = 0
     private var wasAuto = true
 

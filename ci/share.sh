@@ -11,6 +11,8 @@ sudo install -d -o bhtest -g bhtest /tmp/bh-share
 sudo install -d -o bhtest -g bhtest '/tmp/bh-share/Trips 2026'
 sudo install -m 0600 -o bhtest -g bhtest app/src/androidTest/assets/bunny/avc.mp4 '/tmp/bh-share/Trips 2026/Test film.mp4'
 sudo install -m 0600 -o bhtest -g bhtest app/src/androidTest/assets/bunny/avc.mp4 '/tmp/bh-share/Trips 2026/Second.mp4'
+sudo install -m 0600 -o bhtest -g bhtest /dev/null '/tmp/bh-share/Trips 2026/Boundary.mp4'
+sudo truncate -s 524288 '/tmp/bh-share/Trips 2026/Boundary.mp4'
 cat > /tmp/bh-smb.conf <<'CONF'
 [global]
 interfaces = lo

@@ -80,7 +80,7 @@ class EncodeService : Service() {
         val allocation = scheduler.next(workers)
         Queue.allocation.value = allocation
         // Stage large manual starts to allow Android to report memory changes.
-        val launchLimit = minOf(allocation.slots, maxOf(4, workers + 1))
+        val launchLimit = minOf(allocation.slots, workers + 1)
         while (!cancelled && workers < launchLimit) {
             val next = Queue.clips.value.firstOrNull { it.phase == Phase.WAITING } ?: break
             val clip = next.copy(phase = Phase.RUNNING, status = "Preparing", started = SystemClock.elapsedRealtime())

@@ -55,17 +55,26 @@ class NetworkProvider : ContentProvider() {
                         disk = connection
                         file = connection.open(item)
                     }
-                    if (offset < start || offset >= start + count) {
-                        start = offset
-                        count = file!!.read(buffer, offset, 0, minOf(buffer.size.toLong(), item.size - offset).toInt())
-                        check(count > 0)
+                    // Consumers may treat a short read as EOF. A cache hit near the
+                    // end of the window must continue into the next SMB read.
+                    var copied = 0
+                    val wanted = minOf(size.toLong(), item.size - offset).toInt()
+                    while (copied < wanted) {
+                        val position = offset + copied
+                        if (position < start || position >= start + count) {
+                            start = position
+                            count = file!!.read(buffer, position, 0,
+                                minOf(buffer.size.toLong(), item.size - position).toInt())
+                            check(count > 0) { "Unexpected end of SMB file" }
+                        }
+                        val index = (position - start).toInt()
+                        val n = minOf(wanted - copied, count - index)
+                        buffer.copyInto(data, copied, index, index + n)
+                        copied += n
                     }
-                    val index = (offset - start).toInt()
-                    val n = minOf(size, count - index)
-                    buffer.copyInto(data, 0, index, index + n)
-                    return n
+                    return copied
                 } catch (e: Exception) {
-                    android.util.Log.w("BlackholeSMB", "Read failed: ${e.javaClass.simpleName}")
+                    android.util.Log.w("BlackholeSMB", "Read failed: ${e.javaClass.simpleName}", e)
                     count = 0
                     throw ErrnoException("SMB read", OsConstants.EIO, e)
                 }
@@ -80,7 +89,7 @@ class NetworkProvider : ContentProvider() {
             ctx.getSystemService(StorageManager::class.java).openProxyFileDescriptor(
                 ParcelFileDescriptor.MODE_READ_ONLY, callback, Handler(thread.looper))
         } catch (e: Exception) {
-            android.util.Log.w("BlackholeSMB", "Read failed: ${e.javaClass.simpleName}")
+            android.util.Log.w("BlackholeSMB", "Read failed: ${e.javaClass.simpleName}", e)
             thread.quitSafely()
             throw e
         }
