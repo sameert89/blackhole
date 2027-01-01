@@ -13,7 +13,8 @@ data class Clip(val uri: Uri, val name: String, val source: Source? = null,
                 val status: String = "Reading video…", val progress: Int = 0,
                 val output: Uri? = null, val phase: Phase = Phase.DRAFT,
                 val config: Settings = Settings(), val overwrite: Boolean = false,
-                val started: Long = 0, val resultBytes: Long = 0)
+                val started: Long = 0, val resultBytes: Long = 0,
+                val indeterminate: Boolean = false)
 
 // Unknown sizes sort after known files; Kotlin's stable sort keeps ties in order.
 fun List<Clip>.sortedByOriginalSize(): List<Clip> = sortedByDescending { it.source?.bytes ?: 0L }
@@ -44,6 +45,13 @@ object Queue {
             val unique = jobs.filter { job -> active.none { it.uri == job.uri } }
             list.filter { old -> unique.none { it.uri == old.uri } } + unique
         }
+    }
+
+    // Only cancel work that has not started. A running replacement may be in
+    // its commit section and must not be interrupted by a stale UI action.
+    fun cancelWaiting(uri: Uri) = clips.update { list ->
+        list.map { if (it.uri == uri && it.phase == Phase.WAITING)
+            it.copy(phase = Phase.FAILED, status = "Cancelled", progress = 0) else it }
     }
 
     fun replace(item: Clip) = clips.update { list ->

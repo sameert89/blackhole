@@ -28,7 +28,7 @@ import kotlinx.coroutines.*
 
 @Composable
 fun VideoCard(clip: Clip, config: Settings, preview: (Uri) -> Unit, remove: () -> Unit,
-              retry: (() -> Unit)? = null) {
+              retry: (() -> Unit)? = null, cancelWaiting: (() -> Unit)? = null) {
     val ctx = LocalContext.current
     val uri = clip.output ?: clip.uri
     val image by produceState<ImageBitmap?>(null, uri, clip.output) {
@@ -60,7 +60,7 @@ fun VideoCard(clip: Clip, config: Settings, preview: (Uri) -> Unit, remove: () -
                     Hint("Original · ${bytes(it.bytes)}")
                 }
             }
-            if (clip.phase != Phase.RUNNING) IconButton(onClick = remove) {
+            if (clip.phase != Phase.RUNNING && clip.phase != Phase.WAITING) IconButton(onClick = remove) {
                 Icon(Icons.Rounded.Close, "Remove from list")
             }
         }
@@ -77,11 +77,15 @@ fun VideoCard(clip: Clip, config: Settings, preview: (Uri) -> Unit, remove: () -
             }
         }
         if (clip.phase == Phase.RUNNING) {
-            LinearProgressIndicator(progress = { clip.progress / 100f }, modifier = Modifier.fillMaxWidth())
-            Text("${clip.status} · ${clip.progress}%")
+            if (clip.indeterminate) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            else LinearProgressIndicator(progress = { clip.progress / 100f }, modifier = Modifier.fillMaxWidth())
+            Text(if (clip.indeterminate) clip.status else "${clip.status} · ${clip.progress}% of this step")
             Remaining(clip)
         } else if (clip.phase != Phase.DRAFT || clip.source == null) {
             Text(clip.status, color = if (clip.output != null) accent else if (clip.phase == Phase.FAILED) warning else muted)
+        }
+        if (clip.phase == Phase.WAITING && cancelWaiting != null) {
+            TextButton(onClick = cancelWaiting) { Text("Cancel this video") }
         }
         if (clip.phase == Phase.FAILED && retry != null) TextButton(onClick = retry) { Text("Try again") }
         clip.output?.let { result ->

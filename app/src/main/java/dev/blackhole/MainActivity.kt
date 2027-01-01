@@ -259,6 +259,9 @@ private fun Home() {
                                 Toast.makeText(ctx, "Choose the original again to confirm replacement.", Toast.LENGTH_LONG).show()
                                 tab = 0
                             }
+                        }, cancelWaiting = {
+                            Queue.cancelWaiting(job.uri)
+                            Recovery.save(ctx)
                         })
                     }
                 }

@@ -40,9 +40,9 @@ class EncodeService : Service() {
                 if (Build.VERSION.SDK_INT >= 31) setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
             }
             .setCategory(Notification.CATEGORY_PROGRESS)
-            .setSmallIcon(R.drawable.orbit).setContentTitle("Blackhole • $percent%")
+            .setSmallIcon(R.drawable.orbit).setContentTitle("Blackhole")
             .setContentText(label).setOnlyAlertOnce(true).setOngoing(true)
-            .setProgress(100, percent, false).setContentIntent(open)
+            .setProgress(0, 0, true).setContentIntent(open)
             .addAction(Notification.Action.Builder(null, "Cancel queue", cancel).build()).build()
     }
 
@@ -170,7 +170,7 @@ class EncodeService : Service() {
                 checkActive()
                 temp.delete()
                 val engine = if (cpu) "Software" else "MediaCodec"
-                val stage = if (retries == 0) engine else "Size retry $retries • $engine"
+                val stage = if (retries == 0) "Encoding video · $engine" else "Encoding video · $engine · size retry $retries"
                 Queue.replace(clip.copy(status = stage, progress = 0))
 
                 val start = SystemClock.elapsedRealtime()
@@ -179,7 +179,9 @@ class EncodeService : Service() {
                         surface.delete()
                         return try {
                             surfaceEncode(clip, plan, rate, surface, ::checkActive) { percent ->
-                                Queue.replace(clip.copy(status = stage, progress = percent, started = start))
+                                Queue.replace(clip.copy(status = if (percent >= 99) "Finalizing video" else stage,
+                                    progress = percent, started = if (percent >= 99) 0 else start,
+                                    indeterminate = percent >= 99))
                             }
                         } catch (e: CancellationException) {
                             throw e
@@ -192,9 +194,9 @@ class EncodeService : Service() {
                     var success = hardwareGate.shared(::checkActive) { attempt() }
                     if (!success) {
                         checkActive()
-                        Queue.replace(clip.copy(status = "Waiting to retry hardware encoder", progress = 0))
+                        Queue.replace(clip.copy(status = "Waiting to retry hardware encoder", progress = 0, indeterminate = true))
                         success = hardwareGate.alone(::checkActive) {
-                            Queue.replace(clip.copy(status = "Retrying MediaCodec", progress = 0))
+                            Queue.replace(clip.copy(status = "Retrying MediaCodec", progress = 0, indeterminate = true))
                             attempt()
                         }
                     }
@@ -207,15 +209,19 @@ class EncodeService : Service() {
                 checkActive()
                 val original = if (cpu || plan.audio > 0) FFmpegKitConfig.getSafParameterForRead(this, clip.uri) else ""
                 val arguments = config.arguments(if (cpu) original else surface.path, temp.path, src, plan, cpu, rate, original)
+                val ffmpegStage = if (cpu) stage else if (plan.audio > 0) "Processing audio and packaging" else "Packaging video"
+                Queue.replace(clip.copy(status = ffmpegStage, progress = 0,
+                    started = if (cpu) start else 0, indeterminate = !cpu))
                 val gate = Any()
                 var open = true
                 var previous = 0
                 val session = FFmpegSession.create(arguments, null, null, StatisticsCallback { stats ->
                     val percent = (stats.time / (10.0 * src.seconds)).toInt().coerceIn(0, 99)
                     synchronized(gate) {
-                        if (cpu && open && percent > previous && !cancelled) {
+                        if (open && percent > previous && !cancelled) {
                             previous = percent
-                            Queue.replace(clip.copy(status = stage, progress = percent, started = start))
+                            Queue.replace(clip.copy(status = ffmpegStage, progress = percent,
+                                started = if (cpu) start else 0))
 
                         }
                     }
@@ -236,6 +242,7 @@ class EncodeService : Service() {
                     error(session.failStackTrace?.take(150)
                         ?: session.output?.takeLast(160)?.ifBlank { null } ?: "Blackhole could not encode this format.")
                 }
+                Queue.replace(clip.copy(status = "Checking video details", indeterminate = true))
                 val problem = verify(temp, src, plan)
                 if (problem != null) {
                     if (cpu) error(problem)
@@ -243,6 +250,7 @@ class EncodeService : Service() {
                     cpu = true
                     continue
                 }
+                Queue.replace(clip.copy(status = "Checking picture quality", indeterminate = true))
                 if (!picturesMatch(clip, temp)) {
                     android.util.Log.w("BlackholeCodec", "Picture validation failed. Software=$cpu")
                     if (cpu) error("The picture check failed. Blackhole kept the original.")
@@ -267,7 +275,7 @@ class EncodeService : Service() {
                     return
                 }
             }
-            Queue.replace(clip.copy(status = "Saving…", progress = 99))
+            Queue.replace(clip.copy(status = "Saving…", indeterminate = true))
             val crc = if (config.checksum) CRC32() else null
             val saved = if (clip.uri.network && (config.besideSource || clip.overwrite)) {
                 try {
@@ -277,7 +285,7 @@ class EncodeService : Service() {
                             if (percent != previous) {
                                 previous = percent
                                 Queue.replace(clip.copy(status = if (percent < 50) "Uploading to SMB" else "Verifying SMB copy",
-                                    progress = percent, started = 0))
+                                    progress = if (percent < 50) percent * 2 else (percent - 50) * 2, started = 0))
                             }
                         }
                     }

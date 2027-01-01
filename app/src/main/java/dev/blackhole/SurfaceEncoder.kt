@@ -51,7 +51,7 @@ suspend fun Context.surfaceEncode(clip: Clip, plan: Plan, rate: Int, target: Fil
             delay(250)
             active()
             if (!done.isCompleted && transformer.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE)
-                progress(holder.progress.coerceIn(0, 98))
+                progress(holder.progress.coerceIn(0, 99))
         }
         done.await()
     } finally {

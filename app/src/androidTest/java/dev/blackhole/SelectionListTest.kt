@@ -18,4 +18,19 @@ class SelectionListTest {
         assertEquals(sorted, sorted.visibleSelection(true))
         assertEquals(2, sorted.visibleSelection(false).size)
     }
+    @Test fun cancelOneWaitingJobDoesNotAffectOthersOrRunningJob() {
+        val before = Queue.clips.value
+        val first = Clip(Uri.parse("content://test/first"), "first", phase = Phase.WAITING)
+        val second = Clip(Uri.parse("content://test/second"), "second", phase = Phase.WAITING)
+        val running = Clip(Uri.parse("content://test/running"), "running", phase = Phase.RUNNING)
+        try {
+            Queue.clips.value = listOf(first, second, running)
+            Queue.cancelWaiting(first.uri)
+            assertEquals(Phase.FAILED, Queue.clips.value[0].phase)
+            assertEquals("Cancelled", Queue.clips.value[0].status)
+            assertEquals(second, Queue.clips.value[1])
+            Queue.cancelWaiting(running.uri)
+            assertEquals(running, Queue.clips.value[2])
+        } finally { Queue.clips.value = before }
+    }
 }
