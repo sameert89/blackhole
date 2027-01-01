@@ -15,6 +15,11 @@ data class Clip(val uri: Uri, val name: String, val source: Source? = null,
                 val config: Settings = Settings(), val overwrite: Boolean = false,
                 val started: Long = 0, val resultBytes: Long = 0)
 
+// Unknown sizes sort after known files; Kotlin's stable sort keeps ties in order.
+fun List<Clip>.sortedByOriginalSize(): List<Clip> = sortedByDescending { it.source?.bytes ?: 0L }
+fun List<Clip>.visibleSelection(expanded: Boolean): List<Clip> =
+    if (expanded) this else take(2)
+
 object Queue {
     val draft = MutableStateFlow<List<Clip>>(emptyList())
     val parallel = MutableStateFlow(deviceCapacity.maximum)

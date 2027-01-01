@@ -55,6 +55,7 @@ class MainActivity : ComponentActivity() {
 
 private val importer = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun Home() {
     val ctx = LocalContext.current
@@ -88,6 +89,8 @@ private fun Home() {
     }
     val pick = rememberLauncherForActivityResult(OpenMultipleDocuments()) { selectVideos(it) }
     val add: () -> Unit = { pick.launch(arrayOf("video/*")) }
+    val sortedDraft = remember(draft) { draft.sortedByOriginalSize() }
+    val sortedClips = remember(clips) { clips.sortedByOriginalSize() }
     val count = clips.count { it.active }
     val excluded = draft.count { it.source?.let(config::skipInput) == true }
     val planned = remember(draft, config) {
@@ -188,21 +191,26 @@ private fun Home() {
                             }
                         }
                     } else {
-                        if (draft.size > 2) item {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Title("${draft.size} selected")
-                                Spacer(Modifier.weight(1f))
-                                TextButton(onClick = { expanded = !expanded }) {
-                                    Text(if (expanded) "Show fewer" else "Show all")
+                        if (draft.size > 2) stickyHeader {
+                            Surface(color = ink) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Title("${draft.size} selected")
+                                    Spacer(Modifier.weight(1f))
+                                    TextButton(onClick = { expanded = !expanded }) {
+                                        Text(if (expanded) "Show fewer" else "Show all")
+                                    }
                                 }
                             }
                         }
-                        items(if (expanded || draft.any { it.source == null }) draft else draft.take(2), key = { it.uri.toString() }) { clip ->
+                        items(sortedDraft.visibleSelection(expanded), key = { it.uri.toString() }) { clip ->
                             VideoCard(clip, config, { preview = it }, {
                                 Queue.draft.update { list -> list.filterNot { it.uri == clip.uri } }
                             })
                         }
                         item {
+                            if (!expanded && draft.any { it.source == null }) {
+                                Hint("Some videos are still loading or could not be read. Show all to see their status.")
+                            }
                             if (planned.isSuccess) {
                                 if (excluded > 0) Hint("Blackhole will skip $excluded of ${draft.size} videos because the estimates show no savings.")
                                 if (excluded < draft.size) Title("Estimated output  ·  ${bytes(planned.getOrThrow())}")
@@ -241,11 +249,7 @@ private fun Home() {
                             }) { Text("Clear history") }
                         }
                     }
-                    items(clips.sortedBy { when (it.phase) {
-                        Phase.RUNNING -> 0
-                        Phase.WAITING -> 1
-                        else -> 2
-                    } }, key = { it.uri.toString() }) { job ->
+                    items(sortedClips, key = { it.uri.toString() }) { job ->
                         VideoCard(job, job.config, { preview = it }, {
                             Queue.clips.update { list -> list.filterNot { it.uri == job.uri && it.phase != Phase.RUNNING } }
                             Recovery.save(ctx)
